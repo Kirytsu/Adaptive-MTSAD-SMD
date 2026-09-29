@@ -68,9 +68,8 @@ class ExperimentContext:
 
         # TTA Manager (no-op when cfg.tta.enabled is False; the manager still
         # exists so scenarios can dispatch through it uniformly).
-        method = cfg.tta.method if cfg.tta.enabled else "none"
-        print(f"  [TTA] Initializing with method: {method.upper()}")
-        self.tta_manager = TTAManager(self, method=method)
+        print(f"  [TTA] Initializing with method: {cfg.tta.method.upper() if cfg.tta.enabled else 'OFF'}")
+        self.tta_manager = TTAManager(self, method=cfg.tta.method, enabled=cfg.tta.enabled)
 
     def model_params(self, model_name: str) -> dict:
         """Resolved per-model hyperparameters from cfg.models."""

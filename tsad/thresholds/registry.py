@@ -31,6 +31,19 @@ POLICIES: dict[str, type[ThresholdPolicy]] = {
 _Q_NAME = re.compile(r"^q(\d+(?:\.\d+)?)$")
 
 
+def _implied_quantile(target_fpr: float) -> float:
+    return round((1.0 - target_fpr) * 100, 6)
+
+
+def quantile_name(target_fpr: float) -> str:
+    """The static config name that matches `target_fpr`: 0.01 -> "q99", 0.005 -> "q99.5"."""
+    return f"q{_implied_quantile(target_fpr):g}"
+
+
+def is_quantile_name(name: str) -> bool:
+    return _Q_NAME.match(str(name).strip().lower()) is not None
+
+
 def build_policy(name: str, cfg: ThresholdConfig) -> ThresholdPolicy:
     """Construct a threshold policy by name from the threshold config, or raise."""
     key = str(name).strip().lower()
@@ -38,7 +51,7 @@ def build_policy(name: str, cfg: ThresholdConfig) -> ThresholdPolicy:
     match = _Q_NAME.match(key)
     if match:
         implied = float(match.group(1))
-        expected = round((1.0 - cfg.target_fpr) * 100, 6)
+        expected = _implied_quantile(cfg.target_fpr)
         if abs(implied - expected) > 1e-6:
             raise ValueError(
                 f"Threshold name {name!r} implies target_fpr={100 - implied:g}%, but "

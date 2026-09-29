@@ -16,10 +16,10 @@ from .candi import CANDIStrategy
 class TTAManager:
     """Owns one strategy per executor and dispatches `update()` calls."""
 
-    def __init__(self, ctx, method: str = "m2n2"):
+    def __init__(self, ctx, method: str = "m2n2", enabled: bool = True):
         self.ctx = ctx
         self.method = str(method).lower()
-        self.enabled = self.method not in {"none", "off", "false"}
+        self.enabled = enabled
         self._strategies = {}
 
     def summary(self, executor) -> str | None:

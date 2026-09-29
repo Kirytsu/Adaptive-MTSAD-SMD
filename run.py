@@ -23,6 +23,7 @@ import pandas as pd
 
 from tsad.config import DEVICE, ExperimentConfig
 from experiments import run_experiment
+from tsad.thresholds.registry import is_quantile_name, quantile_name
 from tsad.utils import print_runtime_info
 from tsad.reporting import print_aggregate_tables, print_results_table
 
@@ -61,7 +62,8 @@ def _parse_args() -> argparse.Namespace:
     )
     p.add_argument(
         "--tta",
-        help="Adaptation method for this run: m2n2, candi, or none.",
+        help="Adaptation method for this run: m2n2 or candi (turns tta.enabled on), "
+             "or none (turns it off).",
     )
     p.add_argument(
         "--detrend",
@@ -130,11 +132,13 @@ def _apply_overrides(cfg: ExperimentConfig, args: argparse.Namespace) -> Experim
     # tta method / detrending
     if args.tta:
         method = args.tta.strip().lower()
-        cfg = dataclasses.replace(cfg, tta=dataclasses.replace(
-            cfg.tta,
-            method=(cfg.tta.method if method == "none" else method),
-            enabled=(method != "none"),
-        ))
+        if method == "none":
+            tta = dataclasses.replace(cfg.tta, enabled=False)
+        elif method in ("m2n2", "candi"):
+            tta = dataclasses.replace(cfg.tta, method=method, enabled=True)
+        else:
+            raise SystemExit(f"--tta must be m2n2, candi or none, got {args.tta!r}")
+        cfg = dataclasses.replace(cfg, tta=tta)
     if args.detrend:
         cfg = dataclasses.replace(cfg, tta=dataclasses.replace(
             cfg.tta, detrend=(args.detrend == "on")
@@ -149,10 +153,8 @@ def _apply_overrides(cfg: ExperimentConfig, args: argparse.Namespace) -> Experim
     # target_fpr — rename any "qNN" static entry to match, so build_policy's own
     # mismatch check (tsad/thresholds/registry.py) doesn't reject the preset's old name.
     if args.target_fpr is not None:
-        import re
-        q_name = f"q{round((1.0 - args.target_fpr) * 100, 6):g}"
-        renamed = [q_name if re.match(r"^q\d+(\.\d+)?$", s) else s
-                   for s in cfg.threshold.static]
+        q_name = quantile_name(args.target_fpr)
+        renamed = [q_name if is_quantile_name(s) else s for s in cfg.threshold.static]
         cfg = dataclasses.replace(cfg, threshold=dataclasses.replace(
             cfg.threshold, target_fpr=args.target_fpr, static=renamed,
         ))

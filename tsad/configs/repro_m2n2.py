@@ -74,7 +74,8 @@ def _base(machine: str, seed: int) -> ExperimentConfig:
         preprocess=PreprocessConfig(window=WINDOW, stride_train=STRIDE, stride_test=STRIDE,
                                     scaler="standard", val_fraction=0.02),
         train=TrainConfig(batch_size=BATCH, epochs=10, lr=1e-3, weight_decay=0.0, seed=seed),
-        tta=TTAConfig(method="m2n2", enabled=False),
+        # Off, and detrending off too: the config default turns it on for the thesis grid.
+        tta=TTAConfig(method="m2n2", enabled=False, detrend=False),
         threshold=ThresholdConfig(static=["q99", "best_f1"], dynamic=[]),
         scenarios=["s1"],
         models={

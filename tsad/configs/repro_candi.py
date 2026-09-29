@@ -83,7 +83,8 @@ def _base(machine: str, seed: int) -> ExperimentConfig:
         # Paper over code: Adam lr 1e-3 with cosine scheduling, 30 epochs
         # (`reference/CANDI/config.py:105-107,115`; the code's own default there is 1e-4).
         train=TrainConfig(batch_size=BATCH, epochs=30, lr=1e-3, weight_decay=0.0, seed=seed),
-        tta=TTAConfig(method="candi", enabled=False),
+        # Detrending off: the config default turns it on for the thesis grid.
+        tta=TTAConfig(method="candi", enabled=False, detrend=False),
         threshold=ThresholdConfig(static=["q99"], dynamic=[]),
         scenarios=["s1"],
         # `score_protocol="candi"`: one score per window (`reference/CANDI/models/mlp/

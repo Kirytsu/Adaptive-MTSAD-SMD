@@ -18,6 +18,7 @@ from tsad.config import ExperimentConfig
 from tsad.data import load_asd_machine, load_smd_machine
 from tsad.evaluation import Evaluator, ScoreProcessor
 from tsad.thresholds import build_policy
+from tsad.thresholds.registry import quantile_name
 from tsad.data import Preprocessor, expand_windows
 from tsad.context import ExperimentContext
 from tsad.detectors.registry import build_detector, input_key, is_deep, resolve
@@ -257,6 +258,10 @@ class ExperimentPipeline:
         if scenario_name == "s1":
             return run_s1_offline(executors, self.ctx.scores)
 
+        if scenario_name in {"s2", "streaming", "s4_pred", "s4_gate"} and not self.cfg.tta.enabled:
+            print(f"  [{scenario_name.upper()}] tta.enabled is False — skipping, the cell adapts.")
+            return []
+
         if scenario_name in {"s2", "streaming"}:
             dl = self._filter_dl_models(executors)
             if not dl:
@@ -439,9 +444,10 @@ class ExperimentPipeline:
             if not already_native_dims and dim_points is not None and len(dim_points) == len(y_used) // window:
                 dim_points = self._to_points(dim_points)
 
-            q99 = np.quantile(s_train, 0.99)
-            gating_ratio = float(np.mean(s_test < q99))
-            print(f"  [{result['model_name']}] Gating Ratio: {gating_ratio:.2%} (Threshold q99: {q99:.6f})")
+            q_name = quantile_name(self.cfg.threshold.target_fpr)
+            q_value = np.quantile(s_train, 1.0 - self.cfg.threshold.target_fpr)
+            gating_ratio = float(np.mean(s_test < q_value))
+            print(f"  [{result['model_name']}] Gating Ratio: {gating_ratio:.2%} (Threshold {q_name}: {q_value:.6f})")
 
             # S3/S4 carry inline predictions
             has_dyn_pred = result["scenario"].upper().startswith(("S3", "S4"))

@@ -58,7 +58,7 @@ class ReferenceSets:
         cov_inv = np.linalg.pinv(np.atleast_2d(cov))
         return cls(hard, moderate, representations, cov_inv)
 
-    def admits(self, representations, which: str, level: float = 0.05) -> np.ndarray:
+    def admits(self, representations, which: str, level: float) -> np.ndarray:
         """True where a representation is within `chi2(level)` of any reference window."""
         reference = self.representations[
             self.hard_indices if which == "hard" else self.moderate_indices
