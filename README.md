@@ -179,7 +179,12 @@ machines, to check the ports against the published numbers before the thesis gri
 python run.py                                              # uses configs/baseline.py
 python run.py --preset baseline --scenario s1,s3 --machine 3-4
 python run.py --preset baseline --models lstm_ae,usad
+python run.py --set train.epochs=1 --set models.ae_lstm.params.hidden=64
 ```
+
+`--set path=value` (repeatable) reaches any config field by dotted path; values are read
+as the field's type, lists are comma-separated (`--set scenarios=s1,s3`), and an unknown
+path or bad value stops the run before it starts (`tsad/overrides.py`).
 
 `run_gpu.ps1` activates the venv and forwards `@args`. Configuration is the typed
 `ExperimentConfig` in `tsad/config.py` with presets in `tsad/configs/`; CLI

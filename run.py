@@ -6,10 +6,14 @@ Examples:
     python run.py --preset baseline --scenario s1
     python run.py --preset baseline --scenario s1,s3 --machine 3-4
     python run.py --preset baseline --models lstm_ae,usad
+    python run.py --set train.epochs=1 --set threshold.ndt_pruning=0.05
+    python run.py --set models.ae_lstm.params.hidden=64 --set scenarios=s1,s2
 
 Presets live in `tsad/configs/*.py`; each module exposes a module-level
 `cfg: ExperimentConfig`. CLI flags override the loaded preset via
-`dataclasses.replace(...)` — no env vars, no JSON.
+`dataclasses.replace(...)` — no env vars, no JSON. `--set path=value` (repeatable) reaches
+any config field by dotted path (`tsad/overrides.py`); the named flags are shortcuts over it,
+and a `--set` given as well wins over them.
 """
 from __future__ import annotations
 
@@ -23,6 +27,7 @@ import pandas as pd
 
 from tsad.config import DEVICE, ExperimentConfig
 from experiments import run_experiment
+from tsad.overrides import OverrideError, apply_overrides
 from tsad.thresholds.registry import is_quantile_name, quantile_name
 from tsad.utils import print_runtime_info
 from tsad.reporting import print_aggregate_tables, print_results_table
@@ -83,6 +88,16 @@ def _parse_args() -> argparse.Namespace:
              "cfg.threshold.static is renamed to match (e.g. q99 -> q99.5 at 0.005), so "
              "a stale name doesn't have to be edited by hand.",
     )
+    p.add_argument(
+        "--set",
+        dest="overrides",
+        action="append",
+        default=[],
+        metavar="PATH=VALUE",
+        help="Override any config field by dotted path, e.g. threshold.ndt_pruning=0.05 or "
+             "models.ae_lstm.params.hidden=64. Repeatable; lists are comma-separated "
+             "(scenarios=s1,s3). An unknown path or a bad value stops the run.",
+    )
     return p.parse_args()
 
 
@@ -101,23 +116,41 @@ def _load_preset(name: str) -> ExperimentConfig:
 
 def _apply_overrides(cfg: ExperimentConfig, args: argparse.Namespace) -> ExperimentConfig:
     """Apply CLI flags to the loaded preset, returning a new ExperimentConfig."""
+    sets = []  # path=value, through the same walker as --set; --set entries go last and win
+
     # data.machines: --machine takes precedence over --machines.
     if args.machine:
-        cfg = dataclasses.replace(
-            cfg, data=dataclasses.replace(cfg.data, machines=[args.machine])
-        )
+        sets.append(f"data.machines={args.machine}")
     elif args.machines:
-        ms = [m.strip() for m in args.machines.split(",") if m.strip()]
-        cfg = dataclasses.replace(
-            cfg, data=dataclasses.replace(cfg.data, machines=ms)
-        )
-
-    # scenarios
+        sets.append(f"data.machines={args.machines}")
     if args.scenario:
-        scenarios = [s.strip() for s in args.scenario.split(",") if s.strip()]
-        cfg = dataclasses.replace(cfg, scenarios=scenarios)
+        sets.append(f"scenarios={args.scenario}")
+
+    # tta method / detrending
+    if args.tta:
+        method = args.tta.strip().lower()
+        if method == "none":
+            sets.append("tta.enabled=false")
+        elif method in ("m2n2", "candi"):
+            sets += [f"tta.method={method}", "tta.enabled=true"]
+        else:
+            raise SystemExit(f"--tta must be m2n2, candi or none, got {args.tta!r}")
+    if args.detrend:
+        sets.append(f"tta.detrend={args.detrend == 'on'}")
+
+    # train.seed — --seeds repeats the run, so it is applied per repetition, not here.
+    if args.seed is not None:
+        sets.append(f"train.seed={args.seed}")
+
+    # target_fpr — rename any "qNN" static entry to match, so build_policy's own
+    # mismatch check (tsad/thresholds/registry.py) doesn't reject the preset's old name.
+    if args.target_fpr is not None:
+        q_name = quantile_name(args.target_fpr)
+        renamed = [q_name if is_quantile_name(s) else s for s in cfg.threshold.static]
+        sets += [f"threshold.target_fpr={args.target_fpr}", f"threshold.static={','.join(renamed)}"]
 
     # models — restrict by disabling everything not in the list, leaving params untouched.
+    # Done before the overrides so `--set models.<name>.enabled=true` can add one back.
     if args.models:
         # Names are resolved through the detector registry, so its aliases (lstm_ae,
         # lstm_ae, if) work on the command line as well as in a preset.
@@ -129,35 +162,10 @@ def _apply_overrides(cfg: ExperimentConfig, args: argparse.Namespace) -> Experim
         }
         cfg = dataclasses.replace(cfg, models=new_models)
 
-    # tta method / detrending
-    if args.tta:
-        method = args.tta.strip().lower()
-        if method == "none":
-            tta = dataclasses.replace(cfg.tta, enabled=False)
-        elif method in ("m2n2", "candi"):
-            tta = dataclasses.replace(cfg.tta, method=method, enabled=True)
-        else:
-            raise SystemExit(f"--tta must be m2n2, candi or none, got {args.tta!r}")
-        cfg = dataclasses.replace(cfg, tta=tta)
-    if args.detrend:
-        cfg = dataclasses.replace(cfg, tta=dataclasses.replace(
-            cfg.tta, detrend=(args.detrend == "on")
-        ))
-
-    # train.seed — --seeds repeats the run, so it is applied per repetition, not here.
-    if args.seed is not None:
-        cfg = dataclasses.replace(
-            cfg, train=dataclasses.replace(cfg.train, seed=args.seed)
-        )
-
-    # target_fpr — rename any "qNN" static entry to match, so build_policy's own
-    # mismatch check (tsad/thresholds/registry.py) doesn't reject the preset's old name.
-    if args.target_fpr is not None:
-        q_name = quantile_name(args.target_fpr)
-        renamed = [q_name if is_quantile_name(s) else s for s in cfg.threshold.static]
-        cfg = dataclasses.replace(cfg, threshold=dataclasses.replace(
-            cfg.threshold, target_fpr=args.target_fpr, static=renamed,
-        ))
+    try:
+        cfg = apply_overrides(cfg, sets + args.overrides)
+    except OverrideError as e:
+        raise SystemExit(f"Bad override: {e}") from e
 
     return cfg
 
