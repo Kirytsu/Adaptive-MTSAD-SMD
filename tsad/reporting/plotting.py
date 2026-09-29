@@ -130,7 +130,7 @@ def plot_score_timeline(score_train, score_test, label_test, threshold, save_pat
 
     # 5. Decision markers (test region only; deterministic stride downsample, no RNG, so two
     # identical runs place the same markers). Points above the axis are drawn on its edge.
-    def downsample(idx, max_points=1200):
+    def downsample(idx, max_points=1200):   # legibility limit for the markers; a plotting choice, not a result
         if len(idx) > max_points:
             step = max(1, len(idx) // max_points)
             return idx[::step][:max_points]
@@ -241,7 +241,7 @@ def plot_ranking_curves(anomaly_score, label, prediction, save_path: Path, meta=
     fig.savefig(save_path)
     plt.close(fig)
 
-def plot_feature_importance(dim_score, prediction, label, save_path: Path, meta=None, top_n=10):
+def plot_feature_importance(dim_score, prediction, label, save_path: Path, meta=None, top_n=10):   # top_n: sensors shown; a plotting choice
     """
     Plot H: Feature Attribution (IPS - Importance Per Sensor), one panel per decision
     group. Raw contributions are squared errors that can sit at 10^6 with one sensor

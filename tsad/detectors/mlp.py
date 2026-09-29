@@ -26,7 +26,7 @@ import torch.optim as optim
 from torch.utils.data import DataLoader, TensorDataset
 
 from tsad.config import DEVICE, MLPParams, TrainConfig, TTAConfig
-from tsad.detectors.base import BaseExecutor, ScoreResult
+from tsad.detectors.base import SCORE_BATCH, BaseExecutor, ScoreResult
 
 
 class _Encoder(nn.Module):
@@ -168,8 +168,8 @@ class MLPExecutor(BaseExecutor):
         self.model_obj.eval()
         x = torch.from_numpy(x_seq.astype(np.float32))
         scores, dims = [], []
-        for i in range(0, len(x), 256):
-            b = x[i:i + 256].to(DEVICE)
+        for i in range(0, len(x), SCORE_BATCH):
+            b = x[i:i + SCORE_BATCH].to(DEVICE)
             errors = (b - self._reconstruct(b)) ** 2
             if self._score_protocol == "candi":
                 scores.append(errors.mean(dim=(1, 2)).cpu().numpy())   # (B,)
@@ -184,8 +184,8 @@ class MLPExecutor(BaseExecutor):
         x = torch.from_numpy(x_seq.astype(np.float32))
         errors = self._window_errors if self._score_protocol == "candi" else self._point_errors
         return np.concatenate([
-            errors(x[i:i + 256].to(DEVICE)).cpu().numpy()
-            for i in range(0, len(x), 256)
+            errors(x[i:i + SCORE_BATCH].to(DEVICE)).cpu().numpy()
+            for i in range(0, len(x), SCORE_BATCH)
         ])
 
     # ------------------------------------------------------------------

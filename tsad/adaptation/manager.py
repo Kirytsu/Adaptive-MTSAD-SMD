@@ -42,6 +42,7 @@ class TTAManager:
             return TTAUpdateResult(total_count=n, update_mask=np.zeros(n, dtype=bool))
 
         if not np.all(np.isfinite(scores)):
+            # 1e6: this project's cap for an infinite score (no reference value)
             scores = np.nan_to_num(scores, nan=0.0, posinf=1e6, neginf=0.0)
 
         strategy = self._get_strategy(executor)

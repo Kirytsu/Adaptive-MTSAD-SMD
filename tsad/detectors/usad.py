@@ -37,7 +37,7 @@ import torch.optim as optim
 from torch.utils.data import DataLoader, TensorDataset
 
 from tsad.config import DEVICE, TrainConfig, TTAConfig, USADParams
-from tsad.detectors.base import BaseExecutor, ScoreResult
+from tsad.detectors.base import SCORE_BATCH, BaseExecutor, ScoreResult
 
 
 # ---------------------------------------------------------------------------
@@ -229,8 +229,8 @@ class USADExecutor(BaseExecutor):
         N, W, D = x_seq.shape
         x_flat = torch.from_numpy(x_seq.reshape(N, -1).astype(np.float32))
         scores, dims = [], []
-        for i in range(0, N, 256):
-            b = x_flat[i:i + 256].to(DEVICE)
+        for i in range(0, N, SCORE_BATCH):
+            b = x_flat[i:i + SCORE_BATCH].to(DEVICE)
             scores.append(self.compute_point_score(b, W, D).cpu().numpy())
             dims.append(self.compute_dim_score(b, W, D))
         return ScoreResult(np.concatenate(scores), np.concatenate(dims))

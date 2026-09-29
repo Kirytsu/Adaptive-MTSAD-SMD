@@ -51,6 +51,7 @@ class PreprocessConfig:
     window: int = 10            # CANDI's SMD window; M2N2's 12 is a default never run on SMD
     stride_train: int = 1       # overlap gives the model more windows to fit
     stride_test: int = 10       # = window: test windows tile the series, one vote per timestep
+    stride_val: int = 1         # calibration windows at every timestep: an extreme-value fit needs a large batch
     scaler: Literal["standard", "minmax", "identity"] = "standard"
     # Chronological tail of the training file held out from model fitting. Threshold
     # policies calibrate on it, and LSTM-AE fits its Mahalanobis statistics there

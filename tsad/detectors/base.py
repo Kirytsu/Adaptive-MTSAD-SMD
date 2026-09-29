@@ -4,6 +4,8 @@ from typing import Any, NamedTuple, Optional
 
 from tsad.config import ModelParams, TrainConfig, TTAConfig
 
+SCORE_BATCH = 256   # windows per forward pass when scoring; memory only, never changes a result
+
 class ScoreResult(NamedTuple):
     """What a detector reports for a batch of windows.
 

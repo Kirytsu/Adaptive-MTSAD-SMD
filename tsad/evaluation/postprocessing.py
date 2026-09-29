@@ -23,6 +23,7 @@ class ScoreProcessor:
         versions inferred it by comparing quantiles of the two splits, which could invert a
         detector's polarity on a heavy-tailed training distribution.
         """
+        # 1e6: this project's cap for an infinite score (no reference value)
         train = np.nan_to_num(train, nan=0.0, posinf=1e6, neginf=0.0)
         test = np.nan_to_num(test, nan=0.0, posinf=1e6, neginf=0.0)
         if direction == "lower_is_worse":

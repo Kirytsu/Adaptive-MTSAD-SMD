@@ -51,6 +51,7 @@ class ReferenceSets:
         topk = max(1, int(len(scores) * anomaly_ratio / 100))
         hard = np.argpartition(scores, -topk)[-topk:]
 
+        # Inter-quartile band, as `reference/CANDI/tta/candi/adapter_candi.py:143-144`.
         q1, q3 = np.percentile(scores, 25), np.percentile(scores, 75)
         moderate = np.flatnonzero((scores > q1) & (scores < q3))
 

@@ -57,7 +57,7 @@ class PotPolicy(ThresholdPolicy):
         val = np.asarray(val_scores, dtype=np.float64).ravel()
         t = float(np.quantile(val, self.init_quantile))
         peaks = val[val > t] - t
-        if len(peaks) < 10:
+        if len(peaks) < 10:   # this project's guard (no reference value): too few peaks for a stable GPD fit
             print(f"    [POT] only {len(peaks)} peaks above t — falling back to the "
                   f"{1 - self.risk:.2%} quantile.")
             return self._set(np.quantile(val, 1.0 - self.risk, method="higher"))

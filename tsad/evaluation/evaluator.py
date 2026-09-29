@@ -51,6 +51,7 @@ class Evaluator:
         ranking = ranking_metrics(y_true, anomaly_score)
 
         if np.any(y_true == 1):
+            # Printed diagnostic only; nothing downstream reads these percentiles.
             norm_q = np.percentile(anomaly_score[y_true == 0], [90, 99])
             anom_q = np.percentile(anomaly_score[y_true == 1], [10, 50])
             print(f"    [DIST] Normal q90={norm_q[0]:.2f}, q99={norm_q[1]:.2f} "

@@ -128,6 +128,7 @@ class NdtPolicy(ThresholdPolicy):
             d_sigma = (sigma - float(np.std(below))) / sigma
             score = (d_mu + d_sigma) / (n_seq ** 2 + n_above)
 
+            # telemanom's guardrails (`errors.py:269-322`): at most 5 sequences, under half flagged
             if score >= best_score and n_seq <= 5 and n_above < 0.5 * n:
                 best_score, best = score, candidate
         return float(best)

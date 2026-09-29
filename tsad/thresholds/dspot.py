@@ -47,7 +47,7 @@ class DspotPolicy(ThresholdPolicy):
     def calibrate(self, val_scores, test_scores=None, test_labels=None) -> float:
         val = np.asarray(val_scores, dtype=np.float64).ravel()
         d = self.depth
-        if len(val) <= d + 20:
+        if len(val) <= d + 20:   # this project's guard (no reference value): 20 points beyond the depth to fit on
             raise ValueError(
                 f"dspot needs a calibration batch longer than its drift depth ({d}); "
                 f"got {len(val)} validation scores."
@@ -66,7 +66,7 @@ class DspotPolicy(ThresholdPolicy):
 
     def _refit(self) -> float:
         peaks = np.asarray(self._peaks, dtype=np.float64)
-        if len(peaks) < 10:
+        if len(peaks) < 10:   # this project's guard (no reference value): too few peaks for a stable GPD fit
             return float(self.init_threshold)
         gamma, sigma = fit_gpd(peaks)
         return gpd_quantile(

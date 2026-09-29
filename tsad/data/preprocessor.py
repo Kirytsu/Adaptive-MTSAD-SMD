@@ -43,6 +43,7 @@ class Preprocessor:
         window = pre.window
         stride = pre.stride_test
         stride_train = pre.stride_train
+        stride_val = pre.stride_val
 
         train_raw = self._impute(raw_data["train"])
         test_raw = self._impute(raw_data["test"])
@@ -70,12 +71,12 @@ class Preprocessor:
 
         # 3. Window (separate stride for train vs test — M2N2 protocol)
         x_train_seq = sliding_windows(train_scaled, window, stride_train)  # (N_train, W, D)
-        # Calibration windows are sampled at every timestep, not at the protocol stride:
+        # Calibration windows default to every timestep (`stride_val` = 1), not the protocol stride:
         # they are never trained or evaluated on, and an extreme-value fit needs a
         # calibration batch of the order Siffer et al. use (n = 1000-2000). At stride 12 a
         # validation split of ~4700 timesteps yields 394 windows and 7 peaks above the 98th
         # percentile, too few for a GPD to be fitted at all.
-        x_val_seq = sliding_windows(val_scaled, window, 1)                 # (N_val, W, D)
+        x_val_seq = sliding_windows(val_scaled, window, stride_val)         # (N_val, W, D)
         x_test_seq = sliding_windows(test_scaled, window, stride)          # (N_test, W, D)
 
         # 4. Labels at both levels. A window is anomalous when any timestep under it is,
@@ -122,7 +123,7 @@ class Preprocessor:
         val_minmax = self.minmax_scaler.transform(val_raw)
         test_minmax = self.minmax_scaler.transform(test_raw)
         x_train_seq_minmax = sliding_windows(train_minmax, window, stride_train)
-        x_val_seq_minmax = sliding_windows(val_minmax, window, 1)
+        x_val_seq_minmax = sliding_windows(val_minmax, window, stride_val)
         x_test_seq_minmax = sliding_windows(test_minmax, window, stride)
 
         return {
