@@ -1,0 +1,67 @@
+"""The static policies: a quantile of the validation split, and a POT fit of its tail.
+
+Neither moves during the stream, so both inherit `update` unchanged from the base.
+"""
+from __future__ import annotations
+
+import numpy as np
+
+from tsad.config import ThresholdConfig
+
+from .base import ThresholdPolicy
+from .gpd import fit_gpd, gpd_quantile
+
+
+class QuantilePolicy(ThresholdPolicy):
+    """The naive static threshold: the (1 - cfg.target_fpr) quantile of validation scores."""
+
+    name = "q99"
+
+    def __init__(self, cfg: ThresholdConfig):
+        super().__init__(cfg)
+        self.target_fpr = cfg.target_fpr
+        self.q = 1.0 - cfg.target_fpr
+
+    def calibrate(self, val_scores, test_scores=None, test_labels=None) -> float:
+        val = np.asarray(val_scores, dtype=np.float64).ravel()
+        # `higher` keeps the admitted rate at or below the target: a lower-interpolated
+        # quantile can sit below a calibration score and let it through.
+        return self._set(np.quantile(val, self.q, method="higher"))
+
+
+class PotPolicy(ThresholdPolicy):
+    """Peak-over-threshold (Siffer et al., KDD 2017) fitted on the validation split.
+
+    Two numbers, easy to swap by accident, so both are named against OmniAnomaly's:
+
+    | here                    | OmniAnomaly `pot_eval`  | meaning                    |
+    |-------------------------|-------------------------|----------------------------|
+    | `cfg.pot_init_quantile` | `level` (0.02, negated) | quantile of initial t      |
+    | `risk`                  | `q` (1e-3)              | detection level, tail risk |
+
+    OmniAnomaly passes `min_extrema=True`, which negates the scores and turns its
+    `level=0.02` into the 0.98 quantile (`reference/OmniAnomaly/omni_anomaly/spot.py:186`);
+    its scores are log-likelihoods, where low is anomalous. Ours are already
+    higher-is-worse, so `init_quantile=0.98` is the same calibration point. Its risk is
+    1e-3; ours is `cfg.target_fpr`, so the whole pipeline aims at one false-positive rate.
+    """
+
+    name = "pot"
+
+    def __init__(self, cfg: ThresholdConfig):
+        super().__init__(cfg)
+        self.init_quantile = cfg.pot_init_quantile
+        self.risk = cfg.target_fpr
+
+    def calibrate(self, val_scores, test_scores=None, test_labels=None) -> float:
+        val = np.asarray(val_scores, dtype=np.float64).ravel()
+        t = float(np.quantile(val, self.init_quantile))
+        peaks = val[val > t] - t
+        if len(peaks) < 10:
+            print(f"    [POT] only {len(peaks)} peaks above t — falling back to the "
+                  f"{1 - self.risk:.2%} quantile.")
+            return self._set(np.quantile(val, 1.0 - self.risk, method="higher"))
+        gamma, sigma = fit_gpd(peaks)
+        z = gpd_quantile(t, gamma, sigma, n=len(val), n_peaks=len(peaks), risk=self.risk)
+        print(f"    [POT] gamma={gamma:.4f} sigma={sigma:.4f} t={t:.4f} -> th={z:.4f}")
+        return self._set(z)

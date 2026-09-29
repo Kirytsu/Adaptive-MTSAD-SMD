@@ -1,0 +1,166 @@
+"""
+Pipeline configuration — single source of truth.
+
+This module defines:
+
+  1. **System constants** (DEVICE, PROJECT_ROOT, DATA_DIR, RUNS_DIR) — computed
+     once at import time from the install path.
+  2. **`ExperimentConfig`** dataclass tree — the typed, user-facing configuration.
+     Presets under `tsad/configs/*.py` instantiate an `ExperimentConfig`
+     and assign it to a module-level `cfg` variable; `run.py` imports the
+     chosen preset and passes `cfg` into the pipeline.
+
+There is no JSON, no environment-variable bridge, no per-model `config.json`,
+no runtime `params` dict. To change a value, edit a preset; to override at
+run-time, use a CLI flag in `run.py` that applies `dataclasses.replace(...)`
+to the loaded preset.
+"""
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal, Optional
+
+import torch
+
+
+# ---------------------------------------------------------------------------
+# System constants — computed once at import time
+# ---------------------------------------------------------------------------
+
+PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
+DATA_DIR: Path = PROJECT_ROOT / "data"
+RUNS_DIR: Path = PROJECT_ROOT / "runs"
+DEVICE: torch.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+
+# ---------------------------------------------------------------------------
+# ExperimentConfig — typed dataclass tree
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class DataConfig:
+    dataset: Literal["SMD", "ASD"] = "SMD"
+    machines: list = field(default_factory=lambda: ["3-4"])
+
+
+@dataclass(frozen=True)
+class PreprocessConfig:
+    window: int = 12
+    stride_train: int = 1
+    stride_test: int = 7
+    scaler: Literal["standard", "minmax", "identity"] = "standard"
+    # Chronological tail of the training file held out from model fitting. Threshold
+    # policies calibrate on it, and LSTM-AE fits its Mahalanobis statistics there
+    # (v_N1, Malhotra 2016 Section 3). 0.2 matches CANDI's TRAIN_RATIO = 0.8.
+    val_fraction: float = 0.2
+
+
+@dataclass(frozen=True)
+class TrainConfig:
+    batch_size: int = 64
+    epochs: int = 10
+    lr: float = 1e-3
+    weight_decay: float = 1e-5
+    seed: int = 2026
+
+
+@dataclass(frozen=True)
+class TTAConfig:
+    method: Literal["m2n2", "candi", "none"] = "m2n2"
+    # Whether to create a per-method subdirectory in the run path and whether
+    # the manager dispatches `update()`. Set False to disable TTA entirely.
+    enabled: bool = False
+    batch_size: int = 1
+    # M2N2's test-time learning rate. CANDI's is its own (`CandiConfig.lr`): the two
+    # methods' untuned settings differ, so they cannot share one value.
+    lr: float = 1e-4
+    # Strategy history buffer length, in predicted-normal scores. Separate from the
+    # threshold's calibration batch: the two were one value of 12 and meant different
+    # things (see the vault decision on threshold policy).
+    history_len: int = 100
+    # M2N2's test-time normalization. Switchable independently of `enabled`, because the
+    # ablation that motivates it is the 2x2 of detrend against adaptation.
+    detrend: bool = False
+    gamma: float = 0.99
+
+
+@dataclass(frozen=True)
+class CandiConfig:
+    """CANDI's curation parameters (`reference/CANDI/config.py:75-89`).
+
+    Kept in their own section rather than inside `tta` because they configure one arm's
+    method, the way `gamma` and `detrend` configure M2N2's.
+    """
+    use_fpm: bool = True          # false-positive mining; off = "everything below tau"
+    use_sana: bool = True         # side-networks; off = adapt the detector itself
+    use_hard: bool = True
+    use_moderate: bool = True
+    lr: float = 1e-4              # SGD, momentum 0.9, Nesterov (`config.py:92-95`)
+    min_samples: int = 16         # buffer before an update runs
+    steps: int = 1                # optimizer steps per update
+    gating_init: float = 0.0      # SANA starts as a no-op
+    anomaly_ratio: float = 0.5    # percent of validation scores forming the hard set
+    chi2_level: float = 0.05      # admission level for the Mahalanobis test
+
+
+@dataclass(frozen=True)
+class ThresholdConfig:
+    """Threshold policies and the parameters that are theirs alone.
+
+    `target_fpr` is declared once, here: every policy that has a risk level (the plain
+    quantile, POT, DSPOT) derives it from this one number, so the whole pipeline aims at
+    one false-positive rate. NDT has no such parameter — that exemption is a property of
+    the method, not an omission. The calibration batch is not here either — it is the
+    validation split.
+    """
+    static: list = field(default_factory=lambda: ["q99", "pot", "best_f1"])
+    dynamic: list = field(default_factory=lambda: ["dspot", "ndt"])
+    # Fraction of normal (calibration) scores a threshold is willing to let through. A
+    # static name like "q99" must match this exactly (`thresholds/registry.py`'s own
+    # check) — change one, change the other, never let a stale name mean something else.
+    target_fpr: float = 0.01
+    # POT/DSPOT: quantile of the initial threshold t, OmniAnomaly's `level` after its
+    # `min_extrema` negation (`reference/OmniAnomaly/omni_anomaly/spot.py:186`).
+    pot_init_quantile: float = 0.98
+    # DSPOT drift depth d: the threshold is fitted on X_i - mean(last d values).
+    # Siffer et al. evaluate d in {10, 50, 450}.
+    dspot_depth: int = 10
+    # NDT: historical window h and pruning percentage p (Hundman et al. arXiv:1802.04431).
+    # The span fields below count scores in the stream NDT is fed, and these defaults are
+    # telemanom's, in timesteps. That is one score per timestep for a "timestep"-resolution
+    # detector (MLP, USAD, LSTM-AE, AE-GRU) but one per `stride_test` timesteps for a
+    # "window"-resolution one (PCA, Isolation Forest), which the values do not yet account for.
+    ndt_window: int = 2100
+    ndt_pruning: float = 0.13
+    # EWMA span for NDT's error smoothing: telemanom's
+    # int(batch_size * window_size * smoothing_perc) = int(70 * 30 * 0.05).
+    ndt_smoothing_span: int = 105
+    # telemanom's own `config.yaml` defaults, ported this session
+    # (`github.com/khundman/telemanom`, `telemanom/errors.py`): how often the threshold
+    # is re-searched (every `ndt_batch_size` points, not every point), and how far a
+    # flagged point's sequence is padded before pruning (`error_buffer`).
+    ndt_batch_size: int = 70
+    ndt_error_buffer: int = 100
+    score_norm: Optional[Literal["zscore", "minmax"]] = None
+
+
+@dataclass(frozen=True)
+class ModelConfig:
+    enabled: bool = True
+    params: dict = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ExperimentConfig:
+    data: DataConfig = field(default_factory=DataConfig)
+    preprocess: PreprocessConfig = field(default_factory=PreprocessConfig)
+    train: TrainConfig = field(default_factory=TrainConfig)
+    tta: TTAConfig = field(default_factory=TTAConfig)
+    candi: CandiConfig = field(default_factory=CandiConfig)
+    threshold: ThresholdConfig = field(default_factory=ThresholdConfig)
+    scenarios: list = field(default_factory=lambda: ["s1"])
+    models: dict = field(default_factory=dict)  # name -> ModelConfig
+
+    def to_dict(self) -> dict:
+        """Flat-ish dict for serialising the config alongside metrics.csv."""
+        from dataclasses import asdict
+        return asdict(self)

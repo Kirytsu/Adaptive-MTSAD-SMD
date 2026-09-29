@@ -1,0 +1,265 @@
+# Dynamic Thresholding with Test-Time Adaptation for Server Anomaly Detection
+
+Research pipeline for multivariate time-series anomaly detection on the Server Machine
+Dataset (SMD). The question it measures is whether **streaming thresholds and test-time
+adaptation help each other**, or whether either alone accounts for the gain.
+
+> **Status.** Parameters, detector roster, threshold family and the five-cell design
+> described below are wired in code, not just decided — check `tsad/config.py` and
+> `tsad/configs/baseline.py` for the values currently running. One internal cleanup is
+> still open: a few cells still write scores onto detector objects instead of only
+> returning them (tracked in the vault, not a claim this file makes). Every claim here
+> cites either a file under `reference/` or a paper identifier. Nothing in this file is
+> asserted from memory.
+
+---
+
+## Why this question
+
+Two things motivate the design, both from published results rather than intuition.
+
+**The threshold moves the score more than the model does.** Alves et al. (arXiv:2603.18985)
+compare OmniAnomaly against a plain PCA baseline on all 28 SMD machines over 100 runs under
+identical thresholding. PCA matches OmniAnomaly and beats it without point adjustment, and
+a no-training arithmetic-mean baseline stays within reach of both. Meanwhile the same
+scores under a grid-searched threshold reach F1 0.930 and under POT only 0.594. Model
+choice moved F1 by about 0.01; threshold choice moved it by 0.34.
+
+**Neither adaptation paper adapts its threshold.** M2N2 (arXiv:2312.11976) freezes `tau`
+for the whole stream. CANDI (arXiv:2604.01845) sets its threshold once from validation
+scores. So the streaming-threshold axis is unclaimed, and it is the axis carrying the
+variance.
+
+**Adaptation without trend handling is known to fail.** M2N2's own ablation (their Table 3)
+reports that model updates *without* the detrending module collapse — MSL F1 0.019 against
+0.440 with both components. Any TTA arm here must carry both halves.
+
+---
+
+## Experimental design
+
+Five cells. The threshold axis and the adaptation axis cross, and S4 splits because the
+coupling cannot be tested with a frozen gate.
+
+| Cell | Threshold | Adaptation | What gates the update |
+|---|---|---|---|
+| S1 | static | off | — |
+| S2 | static | on | frozen `tau` |
+| S3 | streaming | off | — |
+| S4-pred | streaming | on | frozen `tau` |
+| S4-gate | streaming | on | the streaming threshold |
+
+S4-pred changes exactly one factor from S2. S4-gate is the coupling condition: when a
+stream drifts upward, a frozen gate is exceeded by nearly every window, the update mask
+empties and adaptation stops when it is most needed. The gap between those two cells is
+the headline measurement.
+
+### Thresholds
+
+Four reported policies, forming a 2×2 of static/streaming × parametric/non-parametric,
+plus an oracle ceiling that is never compared as a peer.
+
+| | Non-parametric | Extreme-value |
+|---|---|---|
+| **Static** | P99 of validation scores | POT |
+| **Streaming** | NDT | DSPOT |
+| **Ceiling** | grid search / best-F1 (uses test labels) | |
+
+- **P99** — supported upstream as `th_q99` (`reference/M2N2/Exp/Tester.py:107`).
+- **POT** — as OmniAnomaly implements it (`reference/OmniAnomaly/omni_anomaly/eval_methods.py:120`):
+  `SPOT(q)` run with `dynamic=False`, threshold reported as `-mean(thresholds)`, scores
+  negated via `min_extrema=True`. OmniAnomaly itself tunes its initial level per SMD
+  group — 0.0050, 0.0075, 0.0001 for groups 1, 2, 3 — with risk `q = 1e-3`. **Declared
+  divergence:** this project uses one shared `pot_init_quantile = 0.98` (the 0.98 quantile
+  is the same calibration point once its `min_extrema` negation is accounted for,
+  `tsad/thresholds/static.py`'s `PotPolicy`) and one shared `TARGET_FPR = 0.01` for every
+  machine, not a per-group tuned level — the same reasoning as the TTA learning rate
+  below: a per-machine-group tuned knob inside the arm being measured would confound it.
+- **DSPOT** — Siffer et al., KDD 2017. Three parameters, `DSPOT(X, n, d, q)`: calibration
+  batch `n`, drift depth `d` where SPOT runs on `X_i − mean(last d values)`, risk `q`. The
+  paper runs n = 1000–2000 and d ∈ {10, 50, 450}, and states that n is not a sensitive
+  parameter.
+- **NDT** — Hundman et al., arXiv:1802.04431. EWMA-smoothed errors over `h = 2100`;
+  `ε = μ(e_s) + z·σ(e_s)` with `z ∈ {2.5 … 10.0}` chosen by
+  `argmax [Δμ/μ + Δσ/σ] / (|e_a| + |E_seq|²)`; pruning at `p = 0.13`. Pruning is not
+  optional — without it their precision falls from 87.5% to 48.9%.
+
+A single `TARGET_FPR = 0.01` derives the percentile and risk levels of P99, POT and DSPOT.
+NDT has no false-alarm parameter and is exempt by construction.
+
+### Detectors
+
+| Role | Model | Input | Source |
+|---|---|---|---|
+| Floor | arithmetic mean of standardised metrics | per timestep | Alves §3 |
+| Floor | PCA, CEV τ = 0.5 | per timestep, no window | Alves §2.3 |
+| Classical | PCA | flattened window | `reference/CANDI/TSB-AD/TSB_AD/models/PCA.py` |
+| Classical | Isolation Forest, 100 trees, 256 samples | flattened window | `.../models/IForest.py` |
+| Deep | **USAD**, latent 40, α 0.1, β 0.9 | window, **min-max** scaled | `reference/M2N2/cfgs/model/USAD.yaml` |
+| Deep | **LSTM-AE**, latent 128, 3 layers, dropout 0.1 | window | `reference/M2N2/cfgs/model/LSTMEncDec.yaml` |
+| Deep, comparison only | MLP, latent 128 | window | `reference/M2N2/models/MLP.py`, identical to CANDI's `modeling_mlp.py` |
+
+USAD and LSTM-AE are the detectors the thesis adapts, under both M2N2 and CANDI. MLP is the
+backbone both adaptation papers ran; it stays in the code to check the ports against their
+published numbers, and is off in the thesis grid (`--models mlp` turns it on).
+
+USAD alone takes min-max input: its decoder ends in a Sigmoid, and its author's thesis
+(tel-03681871) states that all series are min-max normalised. Under standard scaling the
+Sigmoid cannot reach any value outside [0, 1], putting a floor of `(|x| − 1)²` under the
+reconstruction error of ordinary normal windows.
+
+The classical detectors read flattened raw windows, matching the TSB-AD wrappers. A
+nine-statistic feature input (mean, std, max, min, range, first, last, delta, slope) exists
+as a declared ablation — it is this project's own construction, not an upstream baseline.
+M2N2 ships no classical baseline at all.
+
+### Adaptation
+
+- **M2N2** — a detrending module plus a masked update. `μ_t ← γ·μ_{t−w} + (1−γ)·μ̂` at
+  γ = 0.99; the model reconstructs `X − μ_t` and adds the trend back. Updates use plain
+  SGD, one step per batch, on the timesteps the current threshold calls normal. The gate
+  and the prediction are the same threshold by design.
+- **CANDI** — false-positive mining plus a structure-aware adapter. Reference sets come
+  from a validation split; a test window joins the adaptation set when its squared
+  Mahalanobis distance in latent space falls below `χ²_d(0.05)` of a reference set, and
+  updates run once 16 samples have accumulated. The backbone stays frozen while two SANA
+  side-networks train. Their ablation shows mining without SANA degrades, so both ship
+  together or neither does.
+
+### Evaluation
+
+AUPRC and AUROC rank detectors, since they need no threshold. Point-wise F1, precision,
+recall, event recall and detection delay at `TARGET_FPR` judge the system, which is where
+the thresholding contribution appears. F1-PA appears in one comparability table with a
+caveat citing Kim et al. (arXiv:2109.05257), who show a random score reaches
+state-of-the-art under point adjustment. The evaluation unit is the timestep.
+
+Results are reported per machine with simple, macro and micro aggregation, and σ across
+machines and across three seeds. SMD's anomaly rate ranges from 0.21% to 7.83% across its
+28 machines, and Alves measure σ across machines of 0.28–0.34; a single averaged F1 hides
+more than it shows.
+
+---
+
+## Parameters and where each comes from
+
+Method-specific parameters take their own paper's value. Parameters shared by several
+sources are reconciled by reasoning from all of them.
+
+| Parameter | M2N2 | CANDI | Chosen | Why |
+|---|---|---|---|---|
+| window | 5 on SMD (12 is a default never run on SMD) | 10 | 10 | CANDI's SMD value; M2N2's 5 is paired with a latent of 16 |
+| stride train / test | 5 / 5 on SMD | 1 / 1 | 1 / 10 | overlap helps training; non-overlapping test windows score each timestep exactly once |
+| train batch / epochs | 64 / 10 | 256 / 30 | 64 / 10 | matched pair; 256 only works with cosine scheduling and warmup |
+| train optimizer | Adam 1e-3, wd 0 | Adam 1e-4, wd 1e-4 | Adam 1e-3, wd 0 | matches the batch and epoch choice |
+| TTA batch | 1 | 256 | 1 | monitoring decides per arriving window |
+| TTA optimizer | plain SGD, 1 step per batch | SGD, momentum 0.9, Nesterov | each keeps its own | method knob |
+| TTA learning rate | 1e-3 untuned default; 0.05–0.1 tuned per SMD machine | 0.01 untuned (TSB-AD `HP_list.py:122`); tuned per machine and α in its scripts | M2N2 1e-3, CANDI 0.01 | each method's own untuned value, so no label-selected knob enters the grid |
+| CANDI steps / gating / α | — | 5 / 0.5 untuned; α ∈ {0.5, 1, 5} | 5 / 0.5 / 5 | the paper presents the method at α = 5 |
+| SANA | — | `TCN_iTrans` (temporal convolution + inter-variable attention) | `TCN_iTrans` | what the paper describes |
+| scaler | std | standard | standard, **min-max for USAD** | scaling is part of USAD's design |
+| validation split | none | 0.8 / 0.2 | 0.2 chronological | CANDI needs it; it also removes LSTM-AE's Mahalanobis statistics being fitted on memorised training errors |
+| threshold calibration | training statistics | 99.5th percentile of validation | validation | training scores are what the optimizer minimised, so their quantile is optimistically tight |
+| seeds | 2023 | 3 seeds | 2023, 2024, 2025 | one run is not reportable |
+
+Both references tune their test-time settings per machine, and CANDI selects them against
+test labels. Those values are not inherited — a per-machine tuned knob inside the arm being
+measured would confound it. Where a paper and its code disagree, the paper is followed.
+
+The threshold family is this project's own. Every other value traces to a paper or a file
+under `reference/`. Separate reproduction runs re-run each paper on its own settings and
+machines, to check the ports against the published numbers before the thesis grid runs.
+
+---
+
+## Running
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+python run.py                                              # uses configs/baseline.py
+python run.py --preset baseline --scenario s1,s3 --machine 3-4
+python run.py --preset baseline --models lstm_ae,usad
+```
+
+`run_gpu.ps1` activates the venv and forwards `@args`. Configuration is the typed
+`ExperimentConfig` in `tsad/config.py` with presets in `tsad/configs/`; CLI
+flags override a preset through `dataclasses.replace`. There are no environment variables
+and no JSON configuration.
+
+Results land in `runs/<dataset>/<machine>/<models>/[<tta>]/metrics.csv` with per-scenario
+artifact folders beside it.
+
+---
+
+## Repository layout
+
+Two packages, one dependency rule: **`experiments/` imports `tsad/`, never the reverse.**
+
+```
+tsad/              library — knows nothing about the scenarios
+  config.py          typed ExperimentConfig
+  configs/           presets (baseline, and one reproduction preset per paper)
+  data/              load → scale → window
+  detectors/         one file per detector + registry.py
+  adaptation/        M2N2 and CANDI strategies
+  thresholds/        static and streaming policies
+  evaluation/        metrics (point-wise, ranking, debug diagnostics)
+  reporting/         figure builders, result tables, cross-machine aggregation
+experiments/       composition — the only place S1…S4 exist
+  cells/             one file per cell: s1_offline, s2_streaming, s3_dynamic,
+                     s4_tta_dynamic (S4-pred and S4-gate are one function, a `gate` arg)
+  runner.py          sweep over machine × detector × policy × seed
+run.py             CLI
+tests/
+data/              SMD and ASD raw series
+runs/              results and artifacts
+scratch/           throwaway diagnostics, not pipeline code
+reference/         M2N2, CANDI and OmniAnomaly, vendored read-only as protocol specs
+```
+
+The split follows TSB-AD, which separates its `TSB_AD/` library from `benchmark_exp/` and
+reaches detectors through a registry — it is vendored here at
+`reference/CANDI/TSB-AD/` and is the benchmark CANDI's own evaluation runs on.
+
+`reference/` is the source of truth for every protocol question. It is never edited.
+
+---
+
+## References
+
+**Adaptation**
+- Kim, Kim, Yoo & Woo. *When Model Meets New Normals: Test-Time Adaptation for Unsupervised
+  Time-Series Anomaly Detection.* AAAI 2024. arXiv:2312.11976. Vendored at `reference/M2N2/`.
+- *CANDI: Curated Test-Time Adaptation for Multivariate Time-Series Anomaly Detection Under
+  Distribution Shift.* arXiv:2604.01845. Vendored at `reference/CANDI/`.
+
+**Thresholding**
+- Siffer, Fouque, Termier & Largouët. *Anomaly Detection in Streams with Extreme Value
+  Theory.* KDD 2017. SPOT and DSPOT.
+- Hundman, Constantinou, Laporte, Colwell & Soderstrom. *Detecting Spacecraft Anomalies
+  Using LSTMs and Nonparametric Dynamic Thresholding.* KDD 2018. arXiv:1802.04431.
+
+**Evaluation and benchmarking**
+- Alves, Martins, Pinho & Gouveia. *Revisiting OmniAnomaly for Anomaly Detection:
+  Performance Metrics and Comparison with PCA-based Models.* arXiv:2603.18985. No public code.
+- Kim, Choi, Choi, Lee & Yoon. *Towards a Rigorous Evaluation of Time-Series Anomaly
+  Detection.* AAAI 2022. arXiv:2109.05257. The point-adjustment critique.
+- Su, Zhao, Niu, Liu, Sun & Pei. *Robust Anomaly Detection for Multivariate Time Series
+  through Stochastic Recurrent Neural Network.* KDD 2019. OmniAnomaly and the SMD dataset.
+  Vendored at `reference/OmniAnomaly/`.
+
+**Detectors**
+- Audibert, Michiardi, Guyard, Marti & Zuluaga. *USAD: UnSupervised Anomaly Detection on
+  Multivariate Time Series.* KDD 2020.
+- Malhotra, Ramakrishnan, Anand, Vig, Agarwal & Shroff. *LSTM-based Encoder-Decoder for
+  Multi-sensor Anomaly Detection.* 2016. arXiv:1607.00148.
+- Liu, Ting & Zhou. *Isolation Forest.* ICDM 2008.
+- Shyu, Chen, Sarinnapakorn & Chang. *A Novel Anomaly Detection Scheme Based on Principal
+  Component Classifier.* ICDM Workshop 2003.
+- Liu & Paparrizos. *TSB-AD.* The Isolation Forest and PCA wrappers used here, vendored
+  inside `reference/CANDI/TSB-AD/`.
+
+---
+
+Design decisions, the upstream parameter audit and the restructure plan live outside this
+repository, in the knowledge vault under `research/Dynamic AD/`.

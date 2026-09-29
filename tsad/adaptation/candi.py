@@ -1,0 +1,202 @@
+"""CANDI: curate what is safe to learn from, then learn it in a side-network.
+
+Port of `reference/CANDI/tta/candi/adapter_candi.py`. Two halves, and the paper's ablation
+is the reason both ship together — mining without SANA degrades:
+
+1. **False-positive mining.** Reference sets are built once from the validation split: the
+   top `anomaly_ratio` percent of scores are *hard*, the inter-quartile band is *moderate*.
+   A test window joins a set when the squared Mahalanobis distance between its latent
+   representation and any reference representation falls below `chi2.ppf(0.05, df=latent)`,
+   and when its score sits on the matching side of the threshold — above for hard, below
+   for moderate.
+2. **SANA.** The detector is frozen; two side-networks learn instead, one shaping the input
+   and one correcting the output: `recon = model(x + sana_in(x))`, then
+   `recon = recon - sana_out(recon)`, against plain MSE.
+
+Updates are buffered: samples accumulate until `min_samples`, then `steps` optimizer steps
+run and the buffer clears. Hard and moderate buffer independently.
+
+Two quirks of the reference, both reproduced deliberately. `adapter_candi.py:215-216`
+computes the inter-quartile mask for moderate candidates and immediately overwrites it
+with `scores < threshold`, so the band only shapes the reference set, never the admission
+test. And the adapter indexes the test labels, but only to count how many anomalies it
+admitted — never to decide anything.
+"""
+from __future__ import annotations
+
+import numpy as np
+import torch
+from scipy.stats import chi2
+
+from tsad.config import CandiConfig
+
+from .base import TTAStrategy, TTAUpdateResult
+from .sana import SANA
+
+
+class ReferenceSets:
+    """The hard and moderate reference windows, and the metric that admits new ones."""
+
+    def __init__(self, hard_indices, moderate_indices, representations, cov_inv):
+        self.hard_indices = hard_indices
+        self.moderate_indices = moderate_indices
+        self.representations = representations
+        self.cov_inv = cov_inv
+
+    @classmethod
+    def build(cls, val_scores, val_representations, anomaly_ratio: float) -> "ReferenceSets":
+        scores = np.asarray(val_scores, dtype=np.float64).ravel()
+        representations = np.asarray(val_representations, dtype=np.float64)
+
+        topk = max(1, int(len(scores) * anomaly_ratio / 100))
+        hard = np.argpartition(scores, -topk)[-topk:]
+
+        q1, q3 = np.percentile(scores, 25), np.percentile(scores, 75)
+        moderate = np.flatnonzero((scores > q1) & (scores < q3))
+
+        cov = np.cov(representations.T)
+        cov_inv = np.linalg.pinv(np.atleast_2d(cov))
+        return cls(hard, moderate, representations, cov_inv)
+
+    def admits(self, representations, which: str, level: float = 0.05) -> np.ndarray:
+        """True where a representation is within `chi2(level)` of any reference window."""
+        reference = self.representations[
+            self.hard_indices if which == "hard" else self.moderate_indices
+        ]
+        query = np.asarray(representations, dtype=np.float64)
+        if len(reference) == 0:
+            return np.zeros(len(query), dtype=bool)
+
+        delta = query[:, None, :] - reference[None, :, :]              # (B, R, D)
+        distance = np.einsum("brd,de,bre->br", delta, self.cov_inv, delta)
+        return (distance < chi2.ppf(level, df=query.shape[1])).any(axis=1)
+
+
+class CANDIStrategy(TTAStrategy):
+    """Curation plus a side-network. Overrides `update` because the decision needs the
+    windows themselves, not only their scores, and because it buffers across batches."""
+
+    def __init__(self, calibration_scores, cfg: CandiConfig, detector, val_inputs,
+                 val_scores, threshold: float = None, **kwargs):
+        super().__init__(calibration_scores=calibration_scores, threshold=threshold, **kwargs)
+        # CANDI sets its own curation threshold, and ties it to the same `anomaly_ratio`
+        # that defines the hard reference set: the (100 - ratio)th percentile of the
+        # validation scores (`reference/CANDI/threshold.py:29-32`, ratio 0.5). It is the
+        # method's own parameter, not the reported threshold — those still come from the
+        # scenario's policy.
+        self.threshold = float(
+            threshold if threshold is not None
+            else np.percentile(np.asarray(val_scores, dtype=np.float64),
+                               100.0 - cfg.anomaly_ratio)
+        )
+        self.cfg = cfg
+        self.min_samples = cfg.min_samples
+        self.steps = cfg.steps
+        self.level = cfg.chi2_level
+
+        self.references = ReferenceSets.build(
+            val_scores, detector.representations(val_inputs), cfg.anomaly_ratio
+        )
+        self._detector = detector
+        self._last_masks = (np.zeros(0, bool), np.zeros(0, bool))
+        self._buffers: dict[str, list[np.ndarray]] = {"hard": [], "moderate": []}
+        self.admitted = {"hard": 0, "moderate": 0}
+
+        if cfg.use_sana:
+            detector.attach_side_networks(SANA, gating_init=cfg.gating_init)
+
+    # -- curation -------------------------------------------------------
+    def curate(self, x_batch, scores) -> tuple[np.ndarray, np.ndarray]:
+        """(hard mask, moderate mask) for one batch of windows."""
+        scores = np.asarray(scores, dtype=np.float64).ravel()
+        if not self.cfg.use_fpm:
+            # Without mining, CANDI degenerates to "everything below the threshold",
+            # which is the arm its own ablation compares against.
+            return np.zeros(len(scores), dtype=bool), scores < self.threshold
+
+        representations = self._detector_representations(x_batch)
+        hard = np.zeros(len(scores), dtype=bool)
+        moderate = np.zeros(len(scores), dtype=bool)
+        if self.cfg.use_hard:
+            hard = self.references.admits(representations, "hard", self.level) & (
+                scores > self.threshold)
+        if self.cfg.use_moderate:
+            moderate = self.references.admits(representations, "moderate", self.level) & (
+                scores < self.threshold)
+        return hard, moderate
+
+    def select(self, scores: np.ndarray):
+        """The interface's mask, for reporting: everything either half would admit."""
+        hard, moderate = self._last_masks
+        return hard | moderate, self.threshold
+
+    def buffered(self, which: str) -> int:
+        return sum(len(chunk) for chunk in self._buffers[which])
+
+    # -- the loop -------------------------------------------------------
+    def update(self, executor, x_batch, scores, external_mask=None) -> TTAUpdateResult:
+        import time
+
+        self._detector = executor
+        scores = np.asarray(scores, dtype=np.float32)
+        window_scores = scores.mean(axis=1) if scores.ndim == 2 else scores
+
+        hard, moderate = self.curate(x_batch, window_scores)
+        self._last_masks = (hard, moderate)
+        mask = hard | moderate
+        selected = int(mask.sum())
+
+        elapsed = 0.0
+        for which, selection in (("hard", hard), ("moderate", moderate)):
+            if selection.any():
+                self._buffers[which].append(np.asarray(x_batch)[selection])
+                self.admitted[which] += int(selection.sum())
+            if self.buffered(which) >= self.min_samples:
+                t0 = time.perf_counter()
+                self._run_steps(executor, np.concatenate(self._buffers[which], axis=0))
+                elapsed += time.perf_counter() - t0
+                self._buffers[which] = []
+
+        self.history.extend(window_scores[mask].ravel())
+        return TTAUpdateResult(
+            elapsed_s=elapsed, threshold=self.threshold, selected_count=selected,
+            total_count=len(window_scores), update_mask=mask,
+        )
+
+    def summary(self) -> str:
+        """The adaptation set, which the paper reports as far smaller than M2N2's."""
+        return (f"curated {self.admitted['hard']} hard + {self.admitted['moderate']} "
+                f"moderate windows (tau={self.threshold:.6f})")
+
+    def _run_steps(self, executor, batch: np.ndarray) -> None:
+        optimizer = self.optimizer_for(executor)
+        for _ in range(self.steps):
+            optimizer.zero_grad()
+            executor.adaptation_loss(batch).backward()
+            optimizer.step()
+
+    def optimizer_for(self, executor):
+        """SGD with momentum and Nesterov, over whatever is still trainable.
+
+        `reference/CANDI/config.py`: momentum 0.9, Nesterov — both applied below. The
+        config also declares `GRADIENT_CLIP=True, GRADIENT_CLIP_NORM=0.5`, but CANDI's own
+        adapter (`tta/candi/adapter_candi.py`) never calls `clip_grad_norm_` — grepping the
+        whole reference tree, that function is used exactly once, in an unrelated TSB-AD
+        model (Donut), never in CANDI's own training step. Dead config, same pattern as
+        USAD's unused `dsr: 5`; this project matches CANDI's actual behavior (no clip), not
+        its declared-but-unused setting. `lr` here (`self.lr`, from `cfg.candi.lr`) is this
+        project's own value, not `config.py`'s `BASE_LR=1e-4` default — CANDI's own SMD
+        scripts never run at that default either, every one overrides it per machine/alpha
+        (`scripts/SMD_*/*.sh`, values 0.001-0.1). With SANA attached, "whatever is still
+        trainable" is the two side-networks.
+        """
+        name = executor.model_name
+        if name not in self._optimizers:
+            params = [p for p in executor.trainable_parameters() if p.requires_grad]
+            self._optimizers[name] = torch.optim.SGD(
+                params, lr=self.lr, momentum=0.9, nesterov=True,
+            )
+        return self._optimizers[name]
+
+    def _detector_representations(self, x_batch) -> np.ndarray:
+        return self._detector.representations(x_batch)
