@@ -5,6 +5,8 @@ import numpy as np
 from pathlib import Path
 from sklearn.metrics import auc, precision_recall_curve
 
+TRAIN_TAIL_DIVISOR = 10   # the timeline shows the last n_test / 10 train scores
+
 def _set_title(plt_obj, base_title, meta):
     """Internal helper to add consistent metadata to plot titles without overlapping."""
     if meta:
@@ -35,6 +37,9 @@ def plot_score_timeline(score_train, score_test, label_test, threshold, save_pat
     """
     if score_train is None:
         score_train = np.zeros(0)
+    # The full train trace is ~10x the test one (stride-1 windows) and would squeeze test
+    # into the last tenth of the axis; a short tail is enough to show the hand-over.
+    score_train = np.asarray(score_train)[-max(1, len(score_test) // TRAIN_TAIL_DIVISOR):]
     n_train = len(score_train)
     n_test = len(score_test)
     total_len = n_train + n_test
@@ -58,7 +63,7 @@ def plot_score_timeline(score_train, score_test, label_test, threshold, save_pat
     # 2. Train-mean reference band
     plt.axhline(train_mu, color='#1565C0', linestyle=':', alpha=0.6, linewidth=1.5,
                 label='Train Mean Baseline', zorder=1)
-    plt.fill_between(range(total_len), max(0, train_mu - train_std), train_mu + train_std,
+    plt.fill_between(range(total_len), train_mu - train_std, train_mu + train_std,
                      color='#1565C0', alpha=0.08, label='Train 1-Std Band', zorder=1)
 
     # 3. Score signal -- train dimmer than test, one continuous trace
@@ -105,9 +110,14 @@ def plot_score_timeline(score_train, score_test, label_test, threshold, save_pat
     if n_train:
         plt.axvline(n_train, color='green', linestyle='-', linewidth=2, alpha=0.5,
                     label='End of Training / Start of Test')
-    ymax = np.max(full_scores) if len(full_scores) else 1.0
-    if threshold is not None and threshold > 0 and ymax > threshold * 5:
-        plt.yscale('symlog', linthresh=max(threshold * 2, 1.0))
+    plt.xlim(0, total_len)
+    # Squared-error scores span many decades and the normal band sits at the bottom, so
+    # the linear region of a symlog axis is sized to where most scores are (their 90th
+    # percentile), not to the threshold, which sits far above the normal band.
+    linthresh = max(float(np.quantile(np.abs(full_scores), 0.9)), 1e-12)
+    if np.max(np.abs(full_scores)) > 10 * linthresh:
+        plt.yscale('symlog', linthresh=linthresh, linscale=5)
+        plt.ylim(bottom=min(0.0, float(full_scores.min())))
         plt.ylabel("Anomaly Score (SymLog Scale)")
     else:
         plt.ylabel("Anomaly Score")
@@ -115,7 +125,7 @@ def plot_score_timeline(score_train, score_test, label_test, threshold, save_pat
     title_meta = meta.get("text") if isinstance(meta, dict) else meta
     _set_title(plt, "Score Timeline: Train -> Test, Threshold & Decisions", title_meta)
     plt.xlabel("Timestep")
-    plt.legend(loc='upper right', ncol=3, fontsize=9)
+    plt.legend(loc='upper left', ncol=3, fontsize=9)
     plt.tight_layout()
     plt.savefig(save_path)
     plt.close()
@@ -144,30 +154,36 @@ def plot_pr_curve(anomaly_score, label, save_path: Path, meta=None):
     plt.savefig(save_path)
     plt.close()
 
-def plot_feature_importance(dim_score, prediction, save_path: Path, meta=None):
+def plot_feature_importance(dim_score, prediction, label, save_path: Path, meta=None, top_n=10):
     """
-    Plot H: Feature Attribution (IPS - Importance Per Sensor)
+    Plot H: Feature Attribution (IPS - Importance Per Sensor), one panel per decision
+    group. Raw contributions are squared errors that can sit at 10^6 with one sensor
+    dominating, so each panel shows every feature's share of the group's total instead.
     """
-    anomaly_mask = (prediction == 1)
-    if not np.any(anomaly_mask):
+    groups = [("TP (Detected)", (prediction == 1) & (label == 1), '#2E7D32'),
+              ("FP (False Alarm)", (prediction == 1) & (label == 0), '#FF8F00'),
+              ("FN (Missed)", (prediction == 0) & (label == 1), '#D32F2F')]
+    groups = [g for g in groups if np.any(g[1])]
+    if not groups:
         return
-        
-    ips_vector = np.mean(dim_score[anomaly_mask], axis=0)
-    top_n = min(20, len(ips_vector))
-    top_indices = np.argsort(ips_vector)[::-1][:top_n]
-    top_values = ips_vector[top_indices]
-    
-    plt.figure(figsize=(10, 6))
-    plt.bar(range(len(top_values)), top_values, color='teal', alpha=0.7)
-    plt.xticks(range(len(top_values)), top_indices, rotation=45)
-    
-    _set_title(plt, "Feature Attribution: Top Contributors to Anomaly Score", meta)
-    plt.xlabel("Feature Index")
-    plt.ylabel("Avg Anomaly Score Contribution")
-    plt.grid(True, axis='y', alpha=0.3)
-    plt.tight_layout()
-    plt.savefig(save_path)
-    plt.close()
+
+    fig, axes = plt.subplots(1, len(groups), figsize=(5 * len(groups) + 1, 5), squeeze=False)
+    for ax, (name, mask, color) in zip(axes[0], groups):
+        ips = np.mean(dim_score[mask], axis=0)
+        share = ips / max(ips.sum(), 1e-12) * 100
+        top = np.argsort(share)[::-1][:min(top_n, len(share))]
+        ax.bar(range(len(top)), share[top], color=color, alpha=0.75)
+        ax.set_xticks(range(len(top)))
+        ax.set_xticklabels(top, rotation=45)
+        ax.set_title(f"{name}, n={int(mask.sum())}", fontsize=10)
+        ax.set_xlabel("Feature Index")
+        ax.grid(True, axis='y', alpha=0.3)
+    axes[0][0].set_ylabel("Share of Anomaly Score (%)")
+    fig.suptitle("Feature Attribution: Top Contributors to Anomaly Score" +
+                 (f"\n{meta.splitlines()[0]}" if meta else ""), fontsize=10)
+    fig.tight_layout()
+    fig.savefig(save_path)
+    plt.close(fig)
 
 def run_visual_suite(anomaly_score, label, prediction, threshold, art_dir: Path, meta=None,
                      anomaly_score_train=None, dim_score=None, train_mu=0.0, train_std=1.0,
@@ -196,11 +212,14 @@ def run_visual_suite(anomaly_score, label, prediction, threshold, art_dir: Path,
                         threshold_trace=threshold_trace)
 
     # 3. Threshold-independent ranking quality
-    plot_pr_curve(anomaly_score, label, art_dir / "plot_pr_curve.png", full_meta)
+    # The curve is threshold-independent: the decision counts in full_meta do not belong
+    # on it, only the first line of the header (which run this is).
+    plot_pr_curve(anomaly_score, label, art_dir / "plot_pr_curve.png",
+                  meta.splitlines()[0] if meta else None)
 
     if dim_score is not None:
-        plot_feature_importance(dim_score, prediction,
-                                art_dir / "plot_feature_importance.png", full_meta)
+        plot_feature_importance(dim_score, prediction, label,
+                                art_dir / "plot_feature_importance.png", meta)
 
 def print_results_table(df):
     """Prints a formatted table of experiment results — one row per (machine, seed,

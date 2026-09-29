@@ -116,6 +116,7 @@ class ExperimentContext:
         prediction: np.ndarray,
         anomaly_score: np.ndarray,
         dim_score: np.ndarray | None = None,
+        anomaly_score_train: np.ndarray | None = None,
         threshold_trace: np.ndarray | None = None,
         audit_threshold: bool = True,
     ):
@@ -178,8 +179,6 @@ class ExperimentContext:
         w = self.cfg.preprocess.window
         s = self.cfg.preprocess.stride_test
         meta = f"{model_name} | {self.dataset}-{self.machine} | W={w} s={s} | {threshold_method}"
-
-        anomaly_score_train = self.scores.get(model_name, {}).get("train")
 
         if res_row:
             m_tr = res_row.get("Mean_Train", 0.0)

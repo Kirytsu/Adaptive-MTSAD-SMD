@@ -423,6 +423,12 @@ class ExperimentPipeline:
             )
 
             score_points = self._points_for(executor, s_test)
+            # For the timeline: the oriented train scores, one per stride_train step. A
+            # timestep detector scores every position of every window, so the last column
+            # is the one score per window end that lines up with the test axis.
+            train_trace = s_train
+            if executor.score_resolution == "timestep" and len(s_train) % window == 0:
+                train_trace = s_train.reshape(-1, window)[:, -1]
             # Per-feature scores are one row per window; the masks they are indexed by
             # are per timestep, so they tile the same way the scores do. `window_native`
             # and `raw_native` scores are already one row per window/timestep and stay
@@ -467,7 +473,8 @@ class ExperimentPipeline:
                     result["model_name"], result["scenario"].lower(), "dynamic",
                     y_used, prediction, score_points,
                     dim_score=dim_points,
-                    threshold_trace=self._to_points(threshold_trace)
+                    anomaly_score_train=train_trace,
+                    threshold_trace=self._points_for(executor, threshold_trace)
                     if threshold_trace is not None else None,
                     audit_threshold=False,
                 )
@@ -508,6 +515,7 @@ class ExperimentPipeline:
                     result["model_name"], result["scenario"].lower(), threshold_method,
                     y_used, prediction, score_points,
                     dim_score=dim_points,
+                    anomaly_score_train=train_trace,
                 )
 
 
