@@ -5,12 +5,12 @@ __pycache__/
 .claude/
 
 # Data and outputs: large and regenerable (`python run.py`); data/ holds the SMD dataset
-data/
-runs/
+/data/
+/runs/
 
 # Local snapshots from before the repo used git
-experiment_backup_*/
-runs_archive_*/
+/experiment_backup_*/
+/runs_archive_*/
 
 # Logs, weights, editor and OS noise
 *.log
@@ -22,4 +22,4 @@ runs_archive_*/
 Thumbs.db
 
 # Upstream repos cloned locally for reference; never pushed (see CLAUDE.md)
-reference/
+/reference/
