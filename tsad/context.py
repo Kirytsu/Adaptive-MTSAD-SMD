@@ -175,25 +175,21 @@ class ExperimentContext:
                 print(f"    [DIAG] Prediction Mismatch: {mismatch} points.")
 
         # Plot metadata
-        w = self.cfg.preprocess.window
-        s = self.cfg.preprocess.stride_test
-        meta = f"{model_name} | {self.dataset}-{self.machine} | W={w} s={s} | {threshold_method}"
-
-        if res_row:
-            m_tr = res_row.get("Mean_Train", 0.0)
-            s_tr = res_row.get("Std_Train", 1.0)
-            fpr = res_row.get("Test_Normal_FPR", 0.0)
-            meta += f"\nBaseline: {m_tr:.2f} ± {s_tr:.2f} | Test Normal FPR: {fpr:.2%}"
-        m_tr = res_row.get("Mean_Train", 0.0) if res_row else 0.0
-        s_tr = res_row.get("Std_Train", 1.0) if res_row else 1.0
+        pre = self.cfg.preprocess
+        meta = {
+            "model": model_name,
+            "machine": self.machine,
+            "scenario": scenario,
+            "threshold_name": threshold_method,
+            "params": (f"window {pre.window} | test stride {pre.stride_test} | "
+                       f"seed {self.cfg.train.seed} | target FPR {self.cfg.threshold.target_fpr:.2%}"),
+        }
 
         run_visual_suite(
             anomaly_score, label, prediction, threshold, art_dir,
             meta=meta,
             anomaly_score_train=anomaly_score_train,
             dim_score=dim_score,
-            train_mu=m_tr,
-            train_std=s_tr,
             threshold_trace=threshold_trace,
         )
 
