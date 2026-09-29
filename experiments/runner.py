@@ -21,7 +21,7 @@ from tsad.thresholds import build_policy
 from tsad.thresholds.registry import quantile_name
 from tsad.data import Preprocessor, expand_windows
 from tsad.context import ExperimentContext
-from tsad.detectors.registry import build_detector, input_key, is_deep, resolve
+from tsad.detectors.registry import build_detector, input_key, resolve
 from tsad.utils import Logger
 
 from experiments.cells.s1_offline import run_s1_offline
@@ -95,31 +95,6 @@ class ExperimentPipeline:
         n_feat = pack_meta["n_feat"]
         window = pack_meta["window"]
 
-        def detector_config(name: str) -> dict:
-            """Per-model params plus the seed every detector is entitled to.
-
-            `detrend`/`gamma` are passed to every detector, deep or classical: each
-            executor's own `fit()` decides whether to call `build_detrender()` at all
-            (isolation_forest.py/pca.py now do; mean_floor/pca_floor still don't), so an
-            executor that never asks for one is unaffected by the flag being present.
-            """
-            return {
-                **self.ctx.model_params(name),
-                "seed": self.cfg.train.seed,
-                "detrend": self.cfg.tta.detrend,
-                "gamma": self.cfg.tta.gamma,
-            }
-
-        def deep_config(name: str) -> dict:
-            """Merge per-model params with the relevant slice of cfg.train + cfg.preprocess."""
-            config = detector_config(name)
-            # Inject training-level params with high precedence (single source of truth).
-            config["EPOCHS"] = self.cfg.train.epochs
-            config["BATCH_SIZE"] = self.cfg.train.batch_size
-            config["lr"] = self.cfg.train.lr
-            config["weight_decay"] = self.cfg.train.weight_decay
-            return config
-
         keys = []
         for name in model_names:
             key = resolve(name)
@@ -127,12 +102,8 @@ class ExperimentPipeline:
                 keys.append(key)
 
         executors = [
-            build_detector(
-                key,
-                deep_config(key) if is_deep(key) else detector_config(key),
-                n_feat,
-                window,
-            )
+            build_detector(key, self.cfg.models[key].params, self.cfg.train, self.cfg.tta,
+                           n_feat, window)
             for key in keys
         ]
         if not executors:

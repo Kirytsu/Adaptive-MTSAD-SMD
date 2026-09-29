@@ -2,7 +2,7 @@ import numpy as np
 import time
 import torch
 from sklearn.ensemble import IsolationForest
-from tsad.config import DEVICE
+from tsad.config import DEVICE, IsolationForestParams, TrainConfig, TTAConfig
 from tsad.detectors.base import BaseExecutor, ScoreResult
 
 
@@ -39,8 +39,9 @@ def _flatten(x_seq: np.ndarray) -> np.ndarray:
 
 
 class IFExecutor(BaseExecutor):
-    def __init__(self, model_name: str, config: dict):
-        super().__init__(model_name, config)
+    def __init__(self, model_name: str, params: IsolationForestParams,
+                 train: TrainConfig, tta: TTAConfig):
+        super().__init__(model_name, params, train, tta)
 
     def _detrend(self, x_seq: np.ndarray) -> np.ndarray:
         """No-op unless `cfg.tta.detrend` attached a `Detrender` (`build_detrender`).
@@ -55,12 +56,12 @@ class IFExecutor(BaseExecutor):
         t0 = time.perf_counter()
         self.build_detrender(x_train_seq.shape[-1])
         self.model_obj = IFWrapper(
-            n_estimators=self.config.get("n_estimators", 100),
-            max_samples=self.config.get("max_samples", 256),
-            max_features=self.config.get("max_features", 1.0),
+            n_estimators=self.params.n_estimators,
+            max_samples=self.params.max_samples,
+            max_features=self.params.max_features,
             # The configured seed, not a literal: with a fixed 42 every seed produced the
             # same forest and a three-seed run reported no variance at all.
-            random_state=self.config["seed"],
+            random_state=self.train.seed,
         )
         self.model_obj.fit(_flatten(self._detrend(x_train_seq)))
         self.train_s = time.perf_counter() - t0

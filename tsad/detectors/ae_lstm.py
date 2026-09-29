@@ -34,7 +34,7 @@ import torch.nn.functional as F
 import torch.optim as optim
 from torch.utils.data import DataLoader, TensorDataset
 
-from tsad.config import DEVICE
+from tsad.config import DEVICE, LSTMAEParams, TrainConfig, TTAConfig
 from tsad.detectors.base import BaseExecutor, ScoreResult
 
 
@@ -85,13 +85,14 @@ class LSTMAutoencoder(nn.Module):
 class AEExecutor(BaseExecutor):
     score_resolution = "timestep"
 
-    def __init__(self, model_name: str, n_feat: int, config: dict):
-        super().__init__(model_name, config)
+    def __init__(self, model_name: str, n_feat: int, params: LSTMAEParams,
+                 train: TrainConfig, tta: TTAConfig):
+        super().__init__(model_name, params, train, tta)
         self.model_obj = LSTMAutoencoder(
             n_feat=n_feat,
-            hidden=config.get("hidden", 128),
-            n_layers=config.get("n_layers", 3),
-            dropout=config.get("dropout", 0.1),
+            hidden=params.hidden,
+            n_layers=params.n_layers,
+            dropout=params.dropout,
         )
         self.model_obj.to(DEVICE)
         self.is_adaptive = True
@@ -152,11 +153,10 @@ class AEExecutor(BaseExecutor):
         t0 = time.perf_counter()
         _, self._window, self._n_feat = x_train_seq.shape
         self.build_detrender(self._n_feat)
-        lr = self.config.get("lr", 0.001)
-        epochs = self.config.get("epochs", self.config.get("EPOCHS", 10))
-        batch_size = self.config.get("batch_size", self.config.get("BATCH_SIZE", 64))
-        opt = optim.Adam(self.model_obj.parameters(), lr=lr,
-                         weight_decay=self.config.get("weight_decay", 0.0))
+        epochs = self.train.epochs
+        batch_size = self.train.batch_size
+        opt = optim.Adam(self.model_obj.parameters(), lr=self.train.lr,
+                         weight_decay=self.train.weight_decay)
 
         x = torch.from_numpy(x_train_seq.astype(np.float32))
         loader = DataLoader(TensorDataset(x), batch_size=batch_size, shuffle=True)

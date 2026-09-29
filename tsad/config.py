@@ -16,7 +16,8 @@ what deviates from them; the reproduction presets state everything they need the
 There is no JSON, no environment-variable bridge, no per-model `config.json`,
 no runtime `params` dict. To change a value, edit a preset; to override at
 run-time, use a CLI flag in `run.py` that applies `dataclasses.replace(...)`
-to the loaded preset.
+to the loaded preset. A detector's own hyperparameters are one frozen dataclass per
+detector (`MLPParams` and the others below), so a misspelled field is an error.
 """
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -151,9 +152,68 @@ class ThresholdConfig:
 
 
 @dataclass(frozen=True)
+class ModelParams:
+    """Base of every detector's own hyperparameters. The training settings (epochs, batch
+    size, lr, weight decay, seed) are `TrainConfig`, shared by all detectors, and are not
+    repeated in these. Each subclass's defaults are the thesis grid's values."""
+
+
+@dataclass(frozen=True)
+class MLPParams(ModelParams):
+    latent_dim: int = 128
+    # "m2n2": one score per timestep; "candi": one per window (see `MLPExecutor`).
+    score_protocol: Literal["m2n2", "candi"] = "m2n2"
+
+
+@dataclass(frozen=True)
+class LSTMAEParams(ModelParams):
+    hidden: int = 128
+    n_layers: int = 3
+    dropout: float = 0.1
+
+
+@dataclass(frozen=True)
+class GRUAEParams(ModelParams):
+    hidden: int = 128
+    n_layers: int = 3
+    dropout: float = 0.1
+
+
+@dataclass(frozen=True)
+class USADParams(ModelParams):
+    latent_size: int = 40
+    alpha: float = 0.1
+    beta: float = 0.9
+
+
+@dataclass(frozen=True)
+class IsolationForestParams(ModelParams):
+    # TSB-AD's own tuned settings, not sklearn's raw defaults: `Optimal_Multi_algo_HP_dict`,
+    # `reference/CANDI/TSB-AD/TSB_AD/HP_list.py:97,99`, the values its benchmark runner
+    # actually scores with (`benchmark_exp/Run_Detector_M.py:12,51`).
+    n_estimators: int = 25
+    max_samples: int = 256
+    max_features: float = 0.8
+
+
+@dataclass(frozen=True)
+class PCAParams(ModelParams):
+    n_components: float = 0.25    # TSB-AD's tuned value (`HP_list.py:99`), as above
+    # Alves et al.'s floor scores the unwindowed raw series (registry key "pca_floor").
+    windowless: bool = False
+
+
+@dataclass(frozen=True)
+class MeanFloorParams(ModelParams):
+    """Alves et al.'s arithmetic-mean floor fits one statistic and has nothing to tune."""
+
+
+@dataclass(frozen=True)
 class ModelConfig:
+    """One detector's entry in `ExperimentConfig.models`. `params` must be the dataclass
+    the detector's registry entry names; `build_detector` rejects any other."""
+    params: ModelParams
     enabled: bool = True
-    params: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

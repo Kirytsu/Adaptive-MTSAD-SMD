@@ -2,6 +2,7 @@ import time
 
 import numpy as np
 
+from tsad.config import MeanFloorParams, TrainConfig, TTAConfig
 from tsad.detectors.base import BaseExecutor, ScoreResult
 
 
@@ -17,8 +18,9 @@ class MeanFloorExecutor(BaseExecutor):
 
     score_resolution = "raw_native"
 
-    def __init__(self, model_name: str, config: dict):
-        super().__init__(model_name, config)
+    def __init__(self, model_name: str, params: MeanFloorParams, train: TrainConfig,
+                 tta: TTAConfig):
+        super().__init__(model_name, params, train, tta)
         self.mean_vec = None
 
     def fit(self, x_train_raw: np.ndarray):

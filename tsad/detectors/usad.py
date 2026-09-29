@@ -36,7 +36,7 @@ import torch.nn.functional as F
 import torch.optim as optim
 from torch.utils.data import DataLoader, TensorDataset
 
-from tsad.config import DEVICE
+from tsad.config import DEVICE, TrainConfig, TTAConfig, USADParams
 from tsad.detectors.base import BaseExecutor, ScoreResult
 
 
@@ -94,20 +94,18 @@ class USADModel(nn.Module):
 class USADExecutor(BaseExecutor):
     score_resolution = "timestep"
 
-    def __init__(self, model_name: str, input_size: int, config: dict):
-        super().__init__(model_name, config)
-        latent_size = config.get("latent_size", 40)
-        self.alpha = config.get("alpha", 0.1)
-        self.beta  = config.get("beta",  0.9)
+    def __init__(self, model_name: str, n_feat: int, window: int, params: USADParams,
+                 train: TrainConfig, tta: TTAConfig):
+        super().__init__(model_name, params, train, tta)
+        self.alpha = params.alpha
+        self.beta = params.beta
 
-        self.model_obj = USADModel(input_size=input_size, latent_size=latent_size)
+        self.model_obj = USADModel(input_size=window * n_feat, latent_size=params.latent_size)
         self.model_obj.to(DEVICE)
         self.is_adaptive = True
 
-        # Infer W and D from input_size when scoring
-        # These are set during fit()
-        self._window = config.get("WINDOW", config.get("window", 100))
-        self._n_feat = input_size // self._window  # D
+        self._window = window
+        self._n_feat = n_feat
 
     # ------------------------------------------------------------------
     # Scoring helpers
@@ -179,9 +177,9 @@ class USADExecutor(BaseExecutor):
         self._n_feat = D
         self.build_detrender(D)
 
-        lr         = self.config.get("lr", 0.001)
-        epochs     = self.config.get("epochs", self.config.get("EPOCHS", 10))
-        batch_size = self.config.get("batch_size", self.config.get("BATCH_SIZE", 64))
+        lr         = self.train.lr
+        epochs     = self.train.epochs
+        batch_size = self.train.batch_size
 
         x_flat = torch.from_numpy(x_train_seq.reshape(N, -1).astype(np.float32))
         loader = DataLoader(TensorDataset(x_flat), batch_size=batch_size, shuffle=True)

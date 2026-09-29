@@ -3,7 +3,7 @@ import time
 import torch
 from scipy.spatial.distance import cdist
 from sklearn.decomposition import PCA
-from tsad.config import DEVICE
+from tsad.config import DEVICE, PCAParams, TrainConfig, TTAConfig
 from tsad.detectors.base import BaseExecutor, ScoreResult
 
 
@@ -36,14 +36,14 @@ class PCAWrapper:
 
 
 class PCAExecutor(BaseExecutor):
-    def __init__(self, model_name: str, config: dict):
-        super().__init__(model_name, config)
-        self.n_components = config.get("n_components", 0.95)
+    def __init__(self, model_name: str, params: PCAParams, train: TrainConfig, tta: TTAConfig):
+        super().__init__(model_name, params, train, tta)
+        self.n_components = params.n_components
         # Alves et al.'s PCA floor is this same score, fed the unwindowed raw series
         # instead of windows — "PyOD PCA at cumulative explained variance tau = 0.5 with
         # no windowing at all" (`upstream-reference-implementations.md`). One registry
         # key ("pca") is windowed; a second ("pca_floor") sets this and reads the raw view.
-        self.score_resolution = "raw_native" if config.get("windowless") else "window"
+        self.score_resolution = "raw_native" if params.windowless else "window"
 
     def _detrend(self, x_seq: np.ndarray) -> np.ndarray:
         """No-op unless `cfg.tta.detrend` attached a `Detrender` (`build_detrender`).

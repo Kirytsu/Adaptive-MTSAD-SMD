@@ -17,7 +17,7 @@ Sources, all under `reference/CANDI/`:
 Usage: `from tsad.configs.repro_candi import build; build("2-1", 5.0)`.
 """
 from tsad.config import (
-    CandiConfig, DataConfig, ExperimentConfig, ModelConfig, PreprocessConfig,
+    CandiConfig, DataConfig, ExperimentConfig, MLPParams, ModelConfig, PreprocessConfig,
     ThresholdConfig, TrainConfig, TTAConfig,
 )
 
@@ -91,7 +91,7 @@ def _base(machine: str, seed: int) -> ExperimentConfig:
         # modeling_mlp.py:46`), evaluated at CANDI's own stride=1 rather than expanded to
         # points — the thesis grid's MLP entry stays on the default M2N2 protocol.
         models={"mlp": ModelConfig(enabled=True,
-                                    params={"latent_dim": LATENT, "score_protocol": "candi"})},
+                                    params=MLPParams(latent_dim=LATENT, score_protocol="candi"))},
     )
 
 

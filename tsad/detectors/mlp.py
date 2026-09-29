@@ -25,7 +25,7 @@ import torch.nn.functional as F
 import torch.optim as optim
 from torch.utils.data import DataLoader, TensorDataset
 
-from tsad.config import DEVICE
+from tsad.config import DEVICE, MLPParams, TrainConfig, TTAConfig
 from tsad.detectors.base import BaseExecutor, ScoreResult
 
 
@@ -79,16 +79,17 @@ class MLPExecutor(BaseExecutor):
 
     score_resolution = "timestep"
 
-    def __init__(self, model_name: str, n_feat: int, window: int, config: dict):
-        super().__init__(model_name, config)
+    def __init__(self, model_name: str, n_feat: int, window: int, params: MLPParams,
+                 train: TrainConfig, tta: TTAConfig):
+        super().__init__(model_name, params, train, tta)
         self._window = window
         self._n_feat = n_feat
         self.model_obj = MLPModel(
             input_size=window * n_feat,
-            latent_size=config.get("latent_dim", 128),
+            latent_size=params.latent_dim,
         ).to(DEVICE)
         self.is_adaptive = True
-        self._score_protocol = config.get("score_protocol", "m2n2")
+        self._score_protocol = params.score_protocol
         if self._score_protocol == "candi":
             self.score_resolution = "window_native"
 
@@ -132,12 +133,12 @@ class MLPExecutor(BaseExecutor):
         self._window, self._n_feat = W, D
         self.build_detrender(D)
 
-        epochs = self.config.get("EPOCHS", 10)
-        batch_size = self.config.get("BATCH_SIZE", 64)
+        epochs = self.train.epochs
+        batch_size = self.train.batch_size
         optimizer = optim.AdamW(
             self.model_obj.parameters(),
-            lr=self.config.get("lr", 1e-3),
-            weight_decay=self.config.get("weight_decay", 0.0),
+            lr=self.train.lr,
+            weight_decay=self.train.weight_decay,
         )
 
         x = torch.from_numpy(x_train_seq.astype(np.float32))

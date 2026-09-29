@@ -18,8 +18,8 @@ Sources, all under `reference/M2N2/`:
 Usage: `from tsad.configs.repro_m2n2 import build; build("2-1", "mlp_online_detrend")`.
 """
 from tsad.config import (
-    CandiConfig, DataConfig, ExperimentConfig, ModelConfig, PreprocessConfig,
-    ThresholdConfig, TrainConfig, TTAConfig,
+    CandiConfig, DataConfig, ExperimentConfig, LSTMAEParams, MLPParams, ModelConfig,
+    PreprocessConfig, ThresholdConfig, TrainConfig, TTAConfig, USADParams,
 )
 
 # Every SMD script, MLP or baseline: window_size=5 stride=5 eval_stride=5 batch_size=8.
@@ -79,9 +79,9 @@ def _base(machine: str, seed: int) -> ExperimentConfig:
         threshold=ThresholdConfig(static=["q99", "best_f1"], dynamic=[]),
         scenarios=["s1"],
         models={
-            "mlp":     ModelConfig(enabled=True, params={"latent_dim": 16}),
-            "ae_lstm": ModelConfig(enabled=False, params={"hidden": 128, "n_layers": 3, "dropout": 0.1}),
-            "usad":    ModelConfig(enabled=False, params={"latent_size": 38, "alpha": 0.1, "beta": 0.9}),
+            "mlp":     ModelConfig(enabled=True, params=MLPParams(latent_dim=16, score_protocol="m2n2")),
+            "ae_lstm": ModelConfig(enabled=False, params=LSTMAEParams(hidden=128, n_layers=3, dropout=0.1)),
+            "usad":    ModelConfig(enabled=False, params=USADParams(latent_size=38, alpha=0.1, beta=0.9)),
         },
     )
 

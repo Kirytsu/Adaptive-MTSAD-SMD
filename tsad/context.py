@@ -71,12 +71,6 @@ class ExperimentContext:
         print(f"  [TTA] Initializing with method: {cfg.tta.method.upper() if cfg.tta.enabled else 'OFF'}")
         self.tta_manager = TTAManager(self, method=cfg.tta.method, enabled=cfg.tta.enabled)
 
-    def model_params(self, model_name: str) -> dict:
-        """Resolved per-model hyperparameters from cfg.models."""
-        name = model_name.lower().replace("-", "_")
-        mc = self.cfg.models.get(name)
-        return dict(mc.params) if mc is not None else {}
-
     def add_result(self, row: dict):
         """Append a result row; print a one-line summary as it streams in."""
         row.update({"Dataset": self.dataset, "Machine": self.machine})

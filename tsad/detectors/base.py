@@ -1,6 +1,8 @@
 import abc
 import numpy as np
-from typing import Any, Dict, NamedTuple, Optional
+from typing import Any, NamedTuple, Optional
+
+from tsad.config import ModelParams, TrainConfig, TTAConfig
 
 class ScoreResult(NamedTuple):
     """What a detector reports for a batch of windows.
@@ -26,9 +28,11 @@ class BaseExecutor(abc.ABC):
     # "window" -> one score per window; "timestep" -> one per timestep, the resolution
     # M2N2 reports at (`A = E.mean(dim=2)`, then `anoscs.reshape(-1)`).
     score_resolution: str = "window"
-    def __init__(self, model_name: str, config: Dict[str, Any]):
+    def __init__(self, model_name: str, params: ModelParams, train: TrainConfig, tta: TTAConfig):
         self.model_name = model_name
-        self.config = config
+        self.params = params
+        self.train = train
+        self.tta = tta
         self.registry_key = None
         self.model_obj = None
         self.train_s = 0.0
@@ -46,11 +50,11 @@ class BaseExecutor(abc.ABC):
     # ------------------------------------------------------------------
     def build_detrender(self, n_feat: int) -> None:
         """Attach a trend estimate if the config asks for one. Safe to call repeatedly."""
-        if not self.config.get("detrend") or self.detrender is not None:
+        if not self.tta.detrend or self.detrender is not None:
             return
         from tsad.adaptation.detrend import Detrender
         from tsad.config import DEVICE
-        self.detrender = Detrender(n_feat, gamma=self.config.get("gamma", 0.99)).to(DEVICE)
+        self.detrender = Detrender(n_feat, gamma=self.tta.gamma).to(DEVICE)
 
     def observe(self, x_seq) -> None:
         """Fold one incoming batch into the trend estimate, before it is scored.
