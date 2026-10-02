@@ -158,7 +158,6 @@ class CANDIStrategy(TTAStrategy):
                 elapsed += time.perf_counter() - t0
                 self._buffers[which] = []
 
-        self.history.extend(window_scores[mask].ravel())
         return TTAUpdateResult(
             elapsed_s=elapsed, threshold=self.threshold, selected_count=selected,
             total_count=len(window_scores), update_mask=mask,

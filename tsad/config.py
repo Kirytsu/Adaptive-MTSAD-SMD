@@ -79,10 +79,6 @@ class TTAConfig:
     # CANDI's is its own (`CandiConfig.lr`): the two methods' untuned settings differ, so
     # they cannot share one value.
     lr: float = 1e-3
-    # Strategy history buffer length, in predicted-normal scores. Separate from the
-    # threshold's calibration batch: the two were one value of 12 and meant different
-    # things (see the vault decision on threshold policy).
-    history_len: int = 100
     # M2N2's test-time normalization. Switchable independently of `enabled`, because the
     # ablation that motivates it is the 2x2 of detrend against adaptation.
     # On for the thesis grid: M2N2 Table 3 shows adaptation without it collapses.

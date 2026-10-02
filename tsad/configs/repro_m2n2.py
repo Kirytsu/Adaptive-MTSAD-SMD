@@ -121,7 +121,7 @@ def _with_tta(cfg, *, method, enabled, detrend, scenarios=("s1",), lr=1e-3, gamm
     return dataclasses.replace(
         cfg,
         tta=TTAConfig(method=method, enabled=enabled, batch_size=1, lr=lr,
-                     history_len=100, detrend=detrend, gamma=gamma),
+                     detrend=detrend, gamma=gamma),
         scenarios=list(scenarios),
     )
 

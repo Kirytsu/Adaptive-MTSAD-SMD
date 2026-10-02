@@ -7,7 +7,6 @@ it returns has the same shape (`reference/M2N2/Exp/MLP.py:201-217`).
 """
 import abc
 import time
-from collections import deque
 from dataclasses import dataclass, field
 from typing import Dict, Optional, Tuple
 
@@ -32,11 +31,10 @@ class TTAStrategy(abc.ABC):
     """
 
     def __init__(self, calibration_scores: np.ndarray, threshold: float = None,
-                 lr: float = 0.001, history_size: int = 200, **kwargs):
+                 lr: float = 0.001, **kwargs):
         self.calibration_scores = np.asarray(calibration_scores, dtype=np.float32).ravel()
         self.threshold = threshold
         self.lr = lr
-        self.history = deque(self.calibration_scores[-history_size:], maxlen=history_size)
         self._optimizers: Dict[str, object] = {}
 
     @abc.abstractmethod
@@ -71,9 +69,6 @@ class TTAStrategy(abc.ABC):
         t0 = time.perf_counter()
         executor.update(x_batch, mask, optimizer=self.optimizer_for(executor))
 
-        # Only observations judged normal enter the history; letting anomalies in inflates
-        # whatever the next threshold is derived from.
-        self.history.extend(np.asarray(scores)[mask].ravel())
         elapsed = time.perf_counter() - t0
 
         return TTAUpdateResult(

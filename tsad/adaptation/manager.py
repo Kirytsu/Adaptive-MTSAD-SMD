@@ -1,11 +1,10 @@
 """
 TTA Manager: dispatches per-executor adaptation strategies.
 
-The strategies themselves (M2N2 / CANDI) handle their own
-drift tracking through their `history` deque. No separate drift detector
-is needed — and the previous ADWIN-based reset was actively regressive
-(it re-seeded the strategy history with TRAINING scores on every detection,
-undoing the very adaptation it was trying to protect).
+The strategies themselves (M2N2 / CANDI) decide what to learn from and own the
+optimizer. No separate drift detector is needed — the previous ADWIN-based reset
+was actively regressive (it re-seeded the strategy with TRAINING scores on every
+detection, undoing the very adaptation it was trying to protect).
 """
 from dataclasses import dataclass
 
@@ -48,7 +47,7 @@ class TTAManager:
         return strategy.summary() if strategy else None
 
     def reset(self) -> None:
-        """Drop every strategy, so the next scenario starts with an empty history."""
+        """Drop every strategy, so the next scenario starts fresh."""
         self._strategies.clear()
 
     def update(self, executor, x_batch: np.ndarray, scores: np.ndarray, external_mask: np.ndarray = None) -> TTAUpdateResult:
@@ -82,7 +81,7 @@ class TTAManager:
                 "prepares them before any scenario runs."
             )
 
-        kwargs = {"lr": float(self.tta.lr), "history_size": int(self.tta.history_len)}
+        kwargs = {"lr": float(self.tta.lr)}
 
         if self.method == "m2n2":
             return M2N2Strategy(cal.point_scores, threshold=cal.gate_tau, **kwargs)

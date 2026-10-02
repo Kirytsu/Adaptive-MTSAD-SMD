@@ -106,7 +106,7 @@ def build(machine: str, alpha: float, seed: int = 0, use_fpm: bool = True,
     return dataclasses.replace(
         cfg,
         tta=TTAConfig(method="candi", enabled=True, batch_size=BATCH, lr=tuned["lr"],
-                     history_len=100, detrend=False),
+                     detrend=False),
         candi=CandiConfig(use_fpm=use_fpm, use_sana=use_sana, lr=tuned["lr"],
                           steps=tuned["steps"], gating_init=tuned["gating_init"],
                           anomaly_ratio=alpha),
