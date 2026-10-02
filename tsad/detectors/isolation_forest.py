@@ -46,7 +46,7 @@ class IFExecutor(BaseExecutor):
     def _detrend(self, x_seq: np.ndarray) -> np.ndarray:
         """No-op unless `cfg.tta.detrend` attached a `Detrender` (`build_detrender`).
         Fit-time calls are always a no-op regardless — the mean is zero until `observe()`
-        runs it during streaming (`s3_dynamic.py`), same as every other detrended model."""
+        runs it during streaming (`experiments/cells/streaming.py`), same as every other detrended model."""
         if self.detrender is None:
             return x_seq
         x = torch.as_tensor(np.asarray(x_seq, dtype=np.float32)).to(DEVICE)

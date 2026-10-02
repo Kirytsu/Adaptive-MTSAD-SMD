@@ -21,13 +21,11 @@ from tsad.thresholds import build_policy
 from tsad.thresholds.registry import quantile_name
 from tsad.data import Preprocessor, expand_windows
 from tsad.context import ExperimentContext
-from tsad.detectors.registry import build_detector, input_key, resolve
+from tsad.detectors.registry import build_detector, detector_input, resolve
 from tsad.utils import Logger
 
 from experiments.cells.s1_offline import run_s1_offline
-from experiments.cells.s2_streaming import run_s2_streaming
-from experiments.cells.s3_dynamic import run_s3_dynamic
-from experiments.cells.s4_tta_dynamic import run_s4_tta_dynamic
+from experiments.cells.streaming import run_streaming
 
 
 class ExperimentPipeline:
@@ -110,20 +108,17 @@ class ExperimentPipeline:
             raise ValueError(f"No supported models requested: {model_names}")
         return executors
 
-    def _input_for_executor(self, executor, pack: dict, split: str) -> np.ndarray:
-        return pack[input_key(executor, split)]
-
     # ------------------------------------------------------------------
     # Fit + score
     # ------------------------------------------------------------------
     def _fit_executors(self, executors, pack: dict):
         for executor in executors:
-            x_train = self._input_for_executor(executor, pack, "train")
+            x_train = detector_input(executor, pack, "train")
             print(f"  - Fitting {executor.model_name} on {x_train.shape}")
             executor.fit(x_train)
             # Anything a detector must learn from data it was not fitted on — LSTM-AE's
             # Mahalanobis statistics, CANDI's reference sets — comes from here.
-            executor.calibrate(self._input_for_executor(executor, pack, "val"))
+            executor.calibrate(detector_input(executor, pack, "val"))
             executor.snapshot()
 
     def _score_executors(self, executors, pack: dict):
@@ -131,9 +126,9 @@ class ExperimentPipeline:
         (`self.ctx.scores`), keyed by model name — a detector returns what it computed
         and never carries a run's scores as one of its own fields (ticket 08)."""
         for executor in executors:
-            x_train = self._input_for_executor(executor, pack, "train")
-            x_val = self._input_for_executor(executor, pack, "val")
-            x_test = self._input_for_executor(executor, pack, "test")
+            x_train = detector_input(executor, pack, "train")
+            x_val = detector_input(executor, pack, "val")
+            x_test = detector_input(executor, pack, "test")
 
             train_score, train_dim = executor.score(x_train)
             # Held out from fitting: this is what a threshold policy calibrates on.
@@ -238,11 +233,10 @@ class ExperimentPipeline:
             if not dl:
                 print("  [S2] No DL models available — skipping S2.")
                 return []
-            return run_s2_streaming(
-                dl, pack, self.ctx.tta_manager,
-                tta_enabled=True,
+            return run_streaming(
+                dl, pack, self.ctx.scores,
                 batch_size=self.cfg.tta.batch_size,
-                scores=self.ctx.scores,
+                tta_manager=self.ctx.tta_manager,
             )
 
         if scenario_name == "s3":
@@ -253,12 +247,10 @@ class ExperimentPipeline:
             results = []
             for dm in self.cfg.threshold.dynamic:
                 print(f"  [S3] Running dynamic thresholding with method: {dm.upper()} (no TTA)")
-                results.extend(run_s3_dynamic(
-                    streamable, pack, self.ctx.tta_manager,
-                    tta_enabled=False,
+                results.extend(run_streaming(
+                    streamable, pack, self.ctx.scores,
                     batch_size=self.cfg.tta.batch_size,
                     policies=self._streaming_policies(dm, streamable),
-                    scores=self.ctx.scores,
                 ))
             return results
 
@@ -274,12 +266,12 @@ class ExperimentPipeline:
             for dm in self.cfg.threshold.dynamic:
                 print(f"  [S4-{'PRED' if gate == 'frozen' else 'GATE'}] "
                       f"TTA + Dynamic threshold ({dm.upper()})")
-                results.extend(run_s4_tta_dynamic(
-                    dl, pack, self.ctx.tta_manager,
+                results.extend(run_streaming(
+                    dl, pack, self.ctx.scores,
                     batch_size=self.cfg.tta.batch_size,
+                    tta_manager=self.ctx.tta_manager,
                     policies=self._streaming_policies(dm, dl),
                     gate=gate,
-                    scores=self.ctx.scores,
                 ))
             return results
 

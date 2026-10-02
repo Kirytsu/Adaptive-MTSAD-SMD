@@ -114,3 +114,8 @@ def input_key(detector, split: str) -> str:
     """The data_pack key holding the view this detector consumes, e.g. `x_test_seq`."""
     view = DETECTORS[detector.registry_key][3]
     return f"x_{split}_{view}"
+
+
+def detector_input(detector, pack: dict, split: str):
+    """The array of `pack` this detector consumes for `split` ("train", "val" or "test")."""
+    return pack[input_key(detector, split)]

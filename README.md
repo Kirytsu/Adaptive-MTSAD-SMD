@@ -211,8 +211,8 @@ tsad/              library — knows nothing about the scenarios
   evaluation/        metrics (point-wise, ranking, debug diagnostics)
   reporting/         figure builders, result tables, cross-machine aggregation
 experiments/       composition — the only place S1…S4 exist
-  cells/             one file per cell: s1_offline, s2_streaming, s3_dynamic,
-                     s4_tta_dynamic (S4-pred and S4-gate are one function, a `gate` arg)
+  cells/             s1_offline, and streaming (S2, S3 and S4 are one loop; S4-pred and
+                     S4-gate differ by its `gate` arg)
   runner.py          sweep over machine × detector × policy × seed
 run.py             CLI
 tests/
