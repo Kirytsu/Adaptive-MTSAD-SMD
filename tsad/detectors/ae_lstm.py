@@ -35,7 +35,7 @@ import torch.optim as optim
 from torch.utils.data import DataLoader, TensorDataset
 
 from tsad.config import DEVICE, LSTMAEParams, TrainConfig, TTAConfig
-from tsad.detectors.base import BaseExecutor, ScoreResult
+from tsad.detectors.base import BaseExecutor, ScoreResolution, ScoreResult
 
 
 class _Decoder(nn.Module):
@@ -83,7 +83,7 @@ class LSTMAutoencoder(nn.Module):
 
 
 class AEExecutor(BaseExecutor):
-    score_resolution = "timestep"
+    score_resolution = ScoreResolution.TIMESTEP
 
     def __init__(self, model_name: str, n_feat: int, params: LSTMAEParams,
                  train: TrainConfig, tta: TTAConfig):
@@ -150,7 +150,6 @@ class AEExecutor(BaseExecutor):
     # Training
     # ------------------------------------------------------------------
     def fit(self, x_train_seq: np.ndarray):
-        t0 = time.perf_counter()
         _, self._window, self._n_feat = x_train_seq.shape
         self.build_detrender(self._n_feat)
         epochs = self.train.epochs
@@ -175,7 +174,6 @@ class AEExecutor(BaseExecutor):
                 print(f"    [LSTM-AE] Epoch {epoch+1}/{epochs} | Loss: {epoch_loss/len(loader):.6f}")
 
         self.model_obj.eval()
-        self.train_s = time.perf_counter() - t0
 
     # ------------------------------------------------------------------
     # Calibration

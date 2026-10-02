@@ -22,8 +22,12 @@ References:
   Siffer et al., "Anomaly Detection in Streams with Extreme Value Theory", KDD 2017
   (DSPOT) for the streaming threshold.
 """
+import time
+
 import numpy as np
 
+from experiments.cells.result import CellResult, Scenario
+from tsad.detectors.base import ScoreResolution
 from tsad.detectors.registry import detector_input
 
 
@@ -60,11 +64,12 @@ def run_streaming(
     executors,
     pack: dict,
     scores: dict,
+    train_s: dict,
     batch_size: int,
     tta_manager=None,
     policies: dict = None,
     gate: str = "frozen",
-) -> list[dict]:
+) -> list[CellResult]:
     """
     Stream the test windows through every detector once, in batches of `batch_size`.
 
@@ -73,6 +78,8 @@ def run_streaming(
     scores : dict
         Model name -> the scores the runner computed offline (`["train"]` is carried
         into the result).
+    train_s : dict
+        Model name -> the fit time the runner measured, carried into the result.
     tta_manager : TTAManager or None
         None switches adaptation off (S3).
     policies : dict or None
@@ -99,11 +106,12 @@ def run_streaming(
     dyn_method = next(iter(policies.values())).name if policies is not None else None
     if tta_manager is not None and policies is not None:
         cell = "S4"
+        scenario = Scenario.S4_GATE if gate == "dynamic" else Scenario.S4_PRED
         scenario_name = f"S4-{'GATE' if gate == 'dynamic' else 'PRED'}+DYN_{dyn_method.upper()}+{method_tag}"
     elif tta_manager is not None:
-        cell, scenario_name = "S2", f"S2+{method_tag}"
+        cell, scenario, scenario_name = "S2", Scenario.S2, f"S2+{method_tag}"
     else:
-        cell, scenario_name = "S3", f"S3+DYN_{dyn_method.upper()}"
+        cell, scenario, scenario_name = "S3", Scenario.S3, f"S3+DYN_{dyn_method.upper()}"
 
     names = [e.model_name for e in executors]
     streaming_scores = {n: [] for n in names}
@@ -111,7 +119,7 @@ def run_streaming(
     streaming_preds = {n: [] for n in names}
     streaming_ths = {n: [] for n in names}
     stats = {n: _UpdateStats() for n in names}
-    infer_start_ms = {e.model_name: e.infer_ms for e in executors}
+    infer_ms = {n: 0.0 for n in names}
 
     print(
         f"  [{cell}] Streaming {n_windows} windows | batch={batch_size} | "
@@ -146,8 +154,9 @@ def run_streaming(
             # `reference/M2N2/Exp/MLP.py:196`.
             executor.observe(input_x)
 
-            with executor.time_inference():
-                batch_scores, batch_dims = executor.score(input_x)
+            t0 = time.perf_counter()
+            batch_scores, batch_dims = executor.score(input_x)
+            infer_ms[name] += (time.perf_counter() - t0) * 1000
 
             streaming_scores[name].append(batch_scores)
             if batch_dims is not None:
@@ -172,7 +181,7 @@ def run_streaming(
             if gate == "dynamic":
                 normal = (np.asarray(batch_preds).reshape(-1) == 0)
                 external_mask = (normal.reshape(len(input_x), window)
-                                 if executor.score_resolution == "timestep"
+                                 if executor.score_resolution == ScoreResolution.TIMESTEP
                                  else np.repeat(normal[:, None], window, axis=1))
             update_result = tta_manager.update(
                 executor, input_x, executor.point_scores(input_x), external_mask=external_mask
@@ -190,20 +199,8 @@ def run_streaming(
         final_dims = (np.concatenate(streaming_dims[name], axis=0)
                       if streaming_dims[name] else None)
 
-        result = {
-            "scenario": scenario_name,
-            "model_name": name,
-            "anomaly_score_train": scores[name]["train"],
-            "anomaly_score_test": final_scores,
-            "anomaly_score_dim": final_dims,
-            "prediction_dyn": None,   # without a policy the threshold is static, applied post-hoc
-            "train_s": executor.train_s,
-            "update_s": model_stats.elapsed_s,
-            "infer_ms": executor.infer_ms - infer_start_ms[name],
-            "tta_contamination": model_stats.contamination,
-            "update_ratio": model_stats.update_ratio,
-        }
-
+        # Without a policy the threshold is static and applied post-hoc, so no prediction.
+        final_preds = final_ths = None
         line = f"  - [{name}] {cell}"
         if tta_manager is not None:
             line += (f" Update_Ratio={model_stats.update_ratio:.2%}"
@@ -213,8 +210,6 @@ def run_streaming(
             final_preds = policies[name].finalize(
                 final_scores, np.concatenate(streaming_preds[name])
             )
-            result["prediction_dyn"] = final_preds
-            result["threshold_trace"] = final_ths
             line += (f"{' |' if tta_manager is not None else ''}"
                      f" DynTh Mean={np.mean(final_ths):.4f} | Anom Rate={np.mean(final_preds):.2%}")
         print(line)
@@ -224,6 +219,20 @@ def run_streaming(
             if note:
                 print(f"    [{method_tag}] {note}")
 
-        results.append(result)
+        results.append(CellResult(
+            scenario=scenario,
+            label=scenario_name,
+            model_name=name,
+            anomaly_score_train=scores[name]["train"],
+            anomaly_score_test=final_scores,
+            anomaly_score_dim=final_dims,
+            train_s=train_s[name],
+            update_s=model_stats.elapsed_s,
+            infer_ms=infer_ms[name],
+            tta_contamination=model_stats.contamination,
+            update_ratio=model_stats.update_ratio,
+            prediction_dyn=final_preds,
+            threshold_trace=final_ths,
+        ))
 
     return results

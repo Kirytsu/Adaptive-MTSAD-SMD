@@ -1,5 +1,4 @@
 import numpy as np
-import time
 import torch
 from sklearn.ensemble import IsolationForest
 from tsad.config import DEVICE, IsolationForestParams, TrainConfig, TTAConfig
@@ -53,7 +52,6 @@ class IFExecutor(BaseExecutor):
         return self.detrend(x).cpu().numpy()
 
     def fit(self, x_train_seq: np.ndarray):
-        t0 = time.perf_counter()
         self.build_detrender(x_train_seq.shape[-1])
         self.model_obj = IFWrapper(
             n_estimators=self.params.n_estimators,
@@ -64,7 +62,6 @@ class IFExecutor(BaseExecutor):
             random_state=self.train.seed,
         )
         self.model_obj.fit(_flatten(self._detrend(x_train_seq)))
-        self.train_s = time.perf_counter() - t0
 
     def score(self, x_seq: np.ndarray, **kwargs) -> ScoreResult:
         return ScoreResult(self.model_obj.score(_flatten(self._detrend(x_seq))), None)

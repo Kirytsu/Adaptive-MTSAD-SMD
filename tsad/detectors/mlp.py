@@ -16,7 +16,6 @@ Training is AdamW at `cfg.train.lr` with `cfg.train.weight_decay` (M2N2's `L2_re
 default — optimizer construction at `reference/M2N2/Exp/MLP.py:39`) on plain MSE
 (`Exp/MLP.py:79-90`). The anomaly score is `A = E.mean(dim=2)`, one value per timestep.
 """
-import time
 
 import numpy as np
 import torch
@@ -26,7 +25,7 @@ import torch.optim as optim
 from torch.utils.data import DataLoader, TensorDataset
 
 from tsad.config import DEVICE, MLPParams, TrainConfig, TTAConfig
-from tsad.detectors.base import SCORE_BATCH, BaseExecutor, ScoreResult
+from tsad.detectors.base import SCORE_BATCH, BaseExecutor, ScoreResolution, ScoreResult
 
 
 class _Encoder(nn.Module):
@@ -77,7 +76,7 @@ class MLPExecutor(BaseExecutor):
       scored on.
     """
 
-    score_resolution = "timestep"
+    score_resolution = ScoreResolution.TIMESTEP
 
     def __init__(self, model_name: str, n_feat: int, window: int, params: MLPParams,
                  train: TrainConfig, tta: TTAConfig):
@@ -91,7 +90,7 @@ class MLPExecutor(BaseExecutor):
         self.is_adaptive = True
         self._score_protocol = params.score_protocol
         if self._score_protocol == "candi":
-            self.score_resolution = "window_native"
+            self.score_resolution = ScoreResolution.WINDOW_NATIVE
 
     # ------------------------------------------------------------------
     # Reconstruction
@@ -128,7 +127,6 @@ class MLPExecutor(BaseExecutor):
     # Training
     # ------------------------------------------------------------------
     def fit(self, x_train_seq: np.ndarray):
-        t0 = time.perf_counter()
         N, W, D = x_train_seq.shape
         self._window, self._n_feat = W, D
         self.build_detrender(D)
@@ -158,7 +156,6 @@ class MLPExecutor(BaseExecutor):
                 print(f"    [MLP] Epoch {epoch}/{epochs} | Loss: {total/len(loader):.6f}")
 
         self.model_obj.eval()
-        self.train_s = time.perf_counter() - t0
 
     # ------------------------------------------------------------------
     # Inference

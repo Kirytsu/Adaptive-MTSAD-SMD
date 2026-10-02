@@ -9,6 +9,7 @@ This module composes the `tsad` library; the library never imports from here.
 from __future__ import annotations
 
 import sys
+import time
 from typing import Iterable
 
 import numpy as np
@@ -21,9 +22,11 @@ from tsad.thresholds import build_policy
 from tsad.thresholds.registry import quantile_name
 from tsad.data import Preprocessor, expand_windows
 from tsad.context import ExperimentContext
+from tsad.detectors.base import ScoreResolution
 from tsad.detectors.registry import build_detector, detector_input, resolve
 from tsad.utils import Logger
 
+from experiments.cells.result import CellResult, Scenario
 from experiments.cells.s1_offline import run_s1_offline
 from experiments.cells.streaming import run_streaming
 
@@ -36,6 +39,10 @@ class ExperimentPipeline:
         self.ctx: ExperimentContext | None = None
         self.evaluator: Evaluator | None = None
         self.score_processor: ScoreProcessor | None = None
+        # Timing the runner measures per model name and hands to the cells: fit time, and
+        # the time to score the test windows offline (S1's inference time).
+        self.train_s: dict = {}
+        self.infer_ms: dict = {}
 
     def run(self, model_names: list, scenarios: list):
         self.ctx = ExperimentContext(self.dataset, self.machine, model_names, self.cfg)
@@ -115,7 +122,9 @@ class ExperimentPipeline:
         for executor in executors:
             x_train = detector_input(executor, pack, "train")
             print(f"  - Fitting {executor.model_name} on {x_train.shape}")
+            t0 = time.perf_counter()
             executor.fit(x_train)
+            self.train_s[executor.model_name] = time.perf_counter() - t0
             # Anything a detector must learn from data it was not fitted on — LSTM-AE's
             # Mahalanobis statistics, CANDI's reference sets — comes from here.
             executor.calibrate(detector_input(executor, pack, "val"))
@@ -133,8 +142,9 @@ class ExperimentPipeline:
             train_score, train_dim = executor.score(x_train)
             # Held out from fitting: this is what a threshold policy calibrates on.
             val_score, _ = executor.score(x_val)
-            with executor.time_inference():
-                test_score, test_dim = executor.score(x_test)
+            t0 = time.perf_counter()
+            test_score, test_dim = executor.score(x_test)
+            self.infer_ms[executor.model_name] = (time.perf_counter() - t0) * 1000
 
             scores = {
                 "train": self._as_flat_score(train_score),
@@ -166,7 +176,7 @@ class ExperimentPipeline:
         executor.val_windows = x_val
         executor.point_scores_val = (
             np.asarray(val_score).reshape(-1)
-            if executor.score_resolution == "timestep"
+            if executor.score_resolution == ScoreResolution.TIMESTEP
             else executor.point_scores(x_val).reshape(-1)
         )
         policy = build_policy("quantile", self.cfg.threshold)
@@ -204,8 +214,9 @@ class ExperimentPipeline:
         (Alves's model-free floors) reports one score per timestep over the whole,
         unwindowed series instead — slicing it by window index would only ever touch a
         small, wrong prefix of it. Skip rather than silently misalign."""
-        streamable = [e for e in executors if e.score_resolution != "raw_native"]
-        skipped = [e.model_name for e in executors if e.score_resolution == "raw_native"]
+        streamable = [e for e in executors if e.score_resolution != ScoreResolution.RAW_NATIVE]
+        skipped = [e.model_name for e in executors
+                   if e.score_resolution == ScoreResolution.RAW_NATIVE]
         if skipped:
             print(f"  [FILTER] Skipping unwindowed models for a streaming scenario: {skipped}")
         return streamable
@@ -213,33 +224,33 @@ class ExperimentPipeline:
     # ------------------------------------------------------------------
     # Scenarios
     # ------------------------------------------------------------------
-    def _run_scenario(self, scenario: str, executors, pack: dict) -> list[dict]:
-        scenario_name = scenario.lower().strip()
+    def _run_scenario(self, scenario: str, executors, pack: dict) -> list[CellResult]:
+        cell = Scenario.parse(scenario)
 
         # Every cell starts from the fitted model, never from another cell's adaptation.
         for executor in executors:
             executor.restore()
         self.ctx.tta_manager.reset()
 
-        if scenario_name == "s1":
-            return run_s1_offline(executors, self.ctx.scores)
+        if cell is Scenario.S1:
+            return run_s1_offline(executors, self.ctx.scores, self.train_s, self.infer_ms)
 
-        if scenario_name in {"s2", "streaming", "s4_pred", "s4_gate"} and not self.cfg.tta.enabled:
-            print(f"  [{scenario_name.upper()}] tta.enabled is False — skipping, the cell adapts.")
+        if cell.adapts and not self.cfg.tta.enabled:
+            print(f"  [{cell.name}] tta.enabled is False — skipping, the cell adapts.")
             return []
 
-        if scenario_name in {"s2", "streaming"}:
+        if cell is Scenario.S2:
             dl = self._filter_dl_models(executors)
             if not dl:
                 print("  [S2] No DL models available — skipping S2.")
                 return []
             return run_streaming(
-                dl, pack, self.ctx.scores,
+                dl, pack, self.ctx.scores, self.train_s,
                 batch_size=self.cfg.tta.batch_size,
                 tta_manager=self.ctx.tta_manager,
             )
 
-        if scenario_name == "s3":
+        if cell is Scenario.S3:
             streamable = self._filter_streaming_compatible(executors)
             if not streamable:
                 print("  [S3] No streaming-compatible models available — skipping S3.")
@@ -248,16 +259,16 @@ class ExperimentPipeline:
             for dm in self.cfg.threshold.dynamic:
                 print(f"  [S3] Running dynamic thresholding with method: {dm.upper()} (no TTA)")
                 results.extend(run_streaming(
-                    streamable, pack, self.ctx.scores,
+                    streamable, pack, self.ctx.scores, self.train_s,
                     batch_size=self.cfg.tta.batch_size,
                     policies=self._streaming_policies(dm, streamable),
                 ))
             return results
 
-        if scenario_name in {"s4_pred", "s4_gate"}:
+        if cell in (Scenario.S4_PRED, Scenario.S4_GATE):
             # `2026-09-21-claim-is-the-threshold-by-adaptation-grid`: S4 is two cells, not
             # one — bare "s4" would leave the run not saying which gate it used.
-            gate = "frozen" if scenario_name == "s4_pred" else "dynamic"
+            gate = "frozen" if cell is Scenario.S4_PRED else "dynamic"
             dl = self._filter_dl_models(executors)
             if not dl:
                 print(f"  [S4-{gate.upper()}] No DL models available — skipping S4.")
@@ -267,7 +278,7 @@ class ExperimentPipeline:
                 print(f"  [S4-{'PRED' if gate == 'frozen' else 'GATE'}] "
                       f"TTA + Dynamic threshold ({dm.upper()})")
                 results.extend(run_streaming(
-                    dl, pack, self.ctx.scores,
+                    dl, pack, self.ctx.scores, self.train_s,
                     batch_size=self.cfg.tta.batch_size,
                     tta_manager=self.ctx.tta_manager,
                     policies=self._streaming_policies(dm, dl),
@@ -275,7 +286,7 @@ class ExperimentPipeline:
                 ))
             return results
 
-        raise ValueError(f"Unsupported scenario: {scenario}")
+        raise AssertionError(f"unhandled scenario {cell}")
 
     def _streaming_policies(self, method: str, executors) -> dict:
         """One calibrated policy per model, for a scenario that thresholds as it streams.
@@ -313,11 +324,6 @@ class ExperimentPipeline:
         meta = self.ctx.data_pack["meta"]
         return expand_windows(per_window, meta["window"], meta["stride"])
 
-    # Resolutions already at their final evaluation grain — never expanded via
-    # `_to_points`, and evaluated against their own label array in `_evaluate_results`
-    # rather than the tiled `y_point` every windowed protocol shares.
-    _NATIVE_RESOLUTIONS = ("timestep", "window_native", "raw_native")
-
     def _points_for(self, executor, values: np.ndarray) -> np.ndarray:
         """Per-timestep values from whatever resolution this detector scores at.
 
@@ -328,21 +334,21 @@ class ExperimentPipeline:
         but are never expanded: each is evaluated directly against its own label array, at
         whatever stride it was produced at (`_evaluate_results`).
         """
-        if executor.score_resolution in self._NATIVE_RESOLUTIONS:
+        if executor.score_resolution.is_native:   # never expanded
             return np.asarray(values)
         return self._to_points(values)
 
-    def _evaluate_results(self, scenario_results: list[dict], threshold_methods: list, y_point: np.ndarray):
+    def _evaluate_results(self, scenario_results: list[CellResult], threshold_methods: list, y_point: np.ndarray):
         for result in scenario_results:
-            s_test_raw = self._as_flat_score(result["anomaly_score_test"])
-            result["anomaly_score_train"] = self._as_flat_score(result["anomaly_score_train"])
+            s_test_raw = self._as_flat_score(result.anomaly_score_test)
+            train_raw = self._as_flat_score(result.anomaly_score_train)
 
             executor = next(
-                (e for e in (self.ctx.executors or []) if e.model_name == result["model_name"]),
+                (e for e in (self.ctx.executors or []) if e.model_name == result.model_name),
                 None,
             )
             if executor is None:
-                raise RuntimeError(f"No executor named {result['model_name']!r} to evaluate.")
+                raise RuntimeError(f"No executor named {result.model_name!r} to evaluate.")
 
             window = self.ctx.data_pack["meta"]["window"]
             # `window_native` is CANDI's own evaluation unit (`reference/CANDI/predictor.py`:
@@ -350,37 +356,34 @@ class ExperimentPipeline:
             # never routes through the point-level `y_point` the tiled protocols need.
             # `raw_native` (Alves's unwindowed floors) is the same idea one level finer:
             # one score, one label, per raw timestep, read straight off `y_test_raw`.
-            native = executor.score_resolution in self._NATIVE_RESOLUTIONS
-            if executor.score_resolution == "window_native":
+            native = executor.score_resolution.is_native
+            if executor.score_resolution == ScoreResolution.WINDOW_NATIVE:
                 y_used = self.ctx.data_pack["y_test"]
-            elif executor.score_resolution == "raw_native":
+            elif executor.score_resolution == ScoreResolution.RAW_NATIVE:
                 y_used = self.ctx.data_pack["y_test_raw"]
             else:
                 y_used = y_point
             expected = len(y_used) if native else len(y_used) // window
             if len(s_test_raw) != expected:
                 raise RuntimeError(
-                    f"{result['model_name']}: {len(s_test_raw)} scores for {expected} "
+                    f"{result.model_name}: {len(s_test_raw)} scores for {expected} "
                     f"expected at {executor.score_resolution} resolution — the two are "
                     "not the same stream."
                 )
 
             # Raw scores are what a streaming threshold consumes and the model does not
             # depend on the threshold, so keep them: a threshold sweep then never needs
-            # the model rerun. S3 is saved separately from S1 because detrending moves
-            # the scores while streaming.
-            cell = result["scenario"].split("+")[0].lower()
-            if cell in {"s1", "s3"}:
+            # the model rerun.
+            if result.scenario.saves_raw_scores:
                 np.savez(
-                    self.ctx.run_dir / f"raw_scores_{cell}_{result['model_name']}.npz",
-                    val=np.asarray(self.ctx.scores[result["model_name"]]["val"]),
+                    self.ctx.run_dir / f"raw_scores_{result.scenario.value}_{result.model_name}.npz",
+                    val=np.asarray(self.ctx.scores[result.model_name]["val"]),
                     test=s_test_raw,
                     label=y_used,
-                    resolution=executor.score_resolution,
+                    resolution=executor.score_resolution.value,
                 )
 
             direction = getattr(executor, "score_direction", "higher_is_worse")
-            train_raw = result["anomaly_score_train"]
             # Both calls normalise against the same training statistics, so mu/std on the
             # processor stay the training ones whichever split is being oriented.
             _, s_val = self.score_processor.process(
@@ -395,34 +398,34 @@ class ExperimentPipeline:
             # timestep detector scores every position of every window, so the last column
             # is the one score per window end that lines up with the test axis.
             train_trace = s_train
-            if executor.score_resolution == "timestep" and len(s_train) % window == 0:
+            if executor.score_resolution == ScoreResolution.TIMESTEP and len(s_train) % window == 0:
                 train_trace = s_train.reshape(-1, window)[:, -1]
             # Per-feature scores are one row per window; the masks they are indexed by
             # are per timestep, so they tile the same way the scores do. `window_native`
             # and `raw_native` scores are already one row per window/timestep and stay
             # that way; a plain "timestep" detector's *main* score needs no expansion but
             # its per-feature `dim` scores are still one row per window, so they still do.
-            already_native_dims = executor.score_resolution in ("window_native", "raw_native")
-            dim_points = result.get("anomaly_score_dim")
+            already_native_dims = executor.score_resolution in (
+                ScoreResolution.WINDOW_NATIVE, ScoreResolution.RAW_NATIVE)
+            dim_points = result.anomaly_score_dim
             if not already_native_dims and dim_points is not None and len(dim_points) == len(y_used) // window:
                 dim_points = self._to_points(dim_points)
 
             q_name = quantile_name(self.cfg.threshold.target_fpr)
             q_value = np.quantile(s_train, 1.0 - self.cfg.threshold.target_fpr)
             gating_ratio = float(np.mean(s_test < q_value))
-            print(f"  [{result['model_name']}] Gating Ratio: {gating_ratio:.2%} (Threshold {q_name}: {q_value:.6f})")
+            print(f"  [{result.model_name}] Gating Ratio: {gating_ratio:.2%} (Threshold {q_name}: {q_value:.6f})")
 
             # S3/S4 carry inline predictions
-            has_dyn_pred = result["scenario"].upper().startswith(("S3", "S4"))
-            if has_dyn_pred:
-                threshold_trace = result.get("threshold_trace")
+            if result.scenario.streams_threshold:
+                threshold_trace = result.threshold_trace
                 th_value = float(np.mean(threshold_trace)) if threshold_trace is not None else 0.0
-                prediction = self._points_for(executor, result["prediction_dyn"]).astype(np.int32)
+                prediction = self._points_for(executor, result.prediction_dyn).astype(np.int32)
 
                 self.evaluator.evaluate(
-                    result["model_name"], y_used, prediction, score_points,
+                    result.model_name, y_used, prediction, score_points,
                     threshold_value=th_value,
-                    scenario=result["scenario"],
+                    scenario=result.label,
                     threshold_method="dynamic",
                     threshold_type="Adaptive",
                     dataset=self.dataset,
@@ -430,16 +433,16 @@ class ExperimentPipeline:
                     anomaly_score_dim=dim_points,
                     train_mu=self.score_processor.mu,
                     train_std=self.score_processor.std,
-                    train_s=result["train_s"],
-                    update_s=result["update_s"],
-                    infer_ms=result["infer_ms"],
-                    tta_contamination=result["tta_contamination"],
-                    update_ratio=result["update_ratio"],
+                    train_s=result.train_s,
+                    update_s=result.update_s,
+                    infer_ms=result.infer_ms,
+                    tta_contamination=result.tta_contamination,
+                    update_ratio=result.update_ratio,
                     seed=self.cfg.train.seed,
                     audit_threshold=False,   # the threshold moved; one value cannot explain it
                 )
                 self.ctx.save_artifacts(
-                    result["model_name"], result["scenario"].lower(), "dynamic",
+                    result.model_name, result.label.lower(), "dynamic",
                     y_used, prediction, score_points,
                     dim_score=dim_points,
                     anomaly_score_train=train_trace,
@@ -463,9 +466,9 @@ class ExperimentPipeline:
                       f"| anomaly rate {float(np.mean(prediction)):.2%}")
 
                 self.evaluator.evaluate(
-                    result["model_name"], y_used, prediction, score_points,
+                    result.model_name, y_used, prediction, score_points,
                     threshold_value=threshold_value,
-                    scenario=result["scenario"],
+                    scenario=result.label,
                     threshold_method=threshold_method,
                     threshold_type=th_type,
                     dataset=self.dataset,
@@ -473,15 +476,15 @@ class ExperimentPipeline:
                     anomaly_score_dim=dim_points,
                     train_mu=self.score_processor.mu,
                     train_std=self.score_processor.std,
-                    train_s=result["train_s"],
-                    update_s=result["update_s"],
-                    infer_ms=result["infer_ms"],
-                    tta_contamination=result["tta_contamination"],
-                    update_ratio=result["update_ratio"],
+                    train_s=result.train_s,
+                    update_s=result.update_s,
+                    infer_ms=result.infer_ms,
+                    tta_contamination=result.tta_contamination,
+                    update_ratio=result.update_ratio,
                     seed=self.cfg.train.seed,
                 )
                 self.ctx.save_artifacts(
-                    result["model_name"], result["scenario"].lower(), threshold_method,
+                    result.model_name, result.label.lower(), threshold_method,
                     y_used, prediction, score_points,
                     dim_score=dim_points,
                     anomaly_score_train=train_trace,

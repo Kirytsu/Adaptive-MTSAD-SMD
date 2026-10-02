@@ -37,7 +37,7 @@ import torch.optim as optim
 from torch.utils.data import DataLoader, TensorDataset
 
 from tsad.config import DEVICE, TrainConfig, TTAConfig, USADParams
-from tsad.detectors.base import SCORE_BATCH, BaseExecutor, ScoreResult
+from tsad.detectors.base import SCORE_BATCH, BaseExecutor, ScoreResolution, ScoreResult
 
 
 # ---------------------------------------------------------------------------
@@ -92,7 +92,7 @@ class USADModel(nn.Module):
 # Executor
 # ---------------------------------------------------------------------------
 class USADExecutor(BaseExecutor):
-    score_resolution = "timestep"
+    score_resolution = ScoreResolution.TIMESTEP
 
     def __init__(self, model_name: str, n_feat: int, window: int, params: USADParams,
                  train: TrainConfig, tta: TTAConfig):
@@ -171,7 +171,6 @@ class USADExecutor(BaseExecutor):
     # Training (M2N2 adversarial protocol)
     # ------------------------------------------------------------------
     def fit(self, x_train_seq: np.ndarray):
-        t0 = time.perf_counter()
         N, W, D = x_train_seq.shape
         self._window = W
         self._n_feat = D
@@ -218,7 +217,6 @@ class USADExecutor(BaseExecutor):
                 print(f"    [USAD] Epoch {epoch}/{epochs} | L1={epoch_l1/n:.6f}  L2={epoch_l2/n:.6f}")
 
         self.model_obj.eval()
-        self.train_s = time.perf_counter() - t0
 
     # ------------------------------------------------------------------
     # Inference

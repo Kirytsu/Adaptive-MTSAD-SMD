@@ -1,10 +1,32 @@
 import abc
+from enum import Enum
+
 import numpy as np
 from typing import Any, NamedTuple, Optional
 
 from tsad.config import ModelParams, TrainConfig, TTAConfig
 
 SCORE_BATCH = 256   # windows per forward pass when scoring; memory only, never changes a result
+
+class ScoreResolution(str, Enum):
+    """The grain a detector's scores come at.
+
+    WINDOW: one per window. TIMESTEP: one per timestep, the resolution M2N2 reports at
+    (`A = E.mean(dim=2)`, then `anoscs.reshape(-1)`). WINDOW_NATIVE: one per window,
+    evaluated against its own window labels at any stride (CANDI's protocol). RAW_NATIVE:
+    one per raw timestep of the unwindowed series (Alves's floors).
+    """
+    WINDOW = "window"
+    TIMESTEP = "timestep"
+    WINDOW_NATIVE = "window_native"
+    RAW_NATIVE = "raw_native"
+
+    @property
+    def is_native(self) -> bool:
+        """Already at its final evaluation grain: never expanded to timesteps, and scored
+        against its own label array rather than the tiled point labels."""
+        return self != ScoreResolution.WINDOW
+
 
 class ScoreResult(NamedTuple):
     """What a detector reports for a batch of windows.
@@ -27,9 +49,7 @@ class BaseExecutor(abc.ABC):
     """
 
     score_direction: str = "higher_is_worse"
-    # "window" -> one score per window; "timestep" -> one per timestep, the resolution
-    # M2N2 reports at (`A = E.mean(dim=2)`, then `anoscs.reshape(-1)`).
-    score_resolution: str = "window"
+    score_resolution: ScoreResolution = ScoreResolution.WINDOW
     def __init__(self, model_name: str, params: ModelParams, train: TrainConfig, tta: TTAConfig):
         self.model_name = model_name
         self.params = params
@@ -37,9 +57,6 @@ class BaseExecutor(abc.ABC):
         self.tta = tta
         self.registry_key = None
         self.model_obj = None
-        self.train_s = 0.0
-        self.update_s = 0.0
-        self.infer_ms = 0.0
         self.is_adaptive = False # Default: static model
         # Set when the config asks for detrending; only deep detectors build one.
         self.detrender = None
@@ -167,17 +184,6 @@ class BaseExecutor(abc.ABC):
         raise NotImplementedError(
             f"{type(self).__name__} scores whole windows; it has no per-timestep score."
         )
-
-    def time_inference(self):
-        from contextlib import contextmanager
-        import time
-        @contextmanager
-        def timer():
-            t0 = time.perf_counter()
-            try: yield
-            finally:
-                self.infer_ms += (time.perf_counter() - t0) * 1000
-        return timer()
 
     @abc.abstractmethod
     def fit(self, x_train: np.ndarray):

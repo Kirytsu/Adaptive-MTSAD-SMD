@@ -1,9 +1,7 @@
-import time
-
 import numpy as np
 
 from tsad.config import MeanFloorParams, TrainConfig, TTAConfig
-from tsad.detectors.base import BaseExecutor, ScoreResult
+from tsad.detectors.base import BaseExecutor, ScoreResolution, ScoreResult
 
 
 class MeanFloorExecutor(BaseExecutor):
@@ -16,7 +14,7 @@ class MeanFloorExecutor(BaseExecutor):
     protocol so both floors are read off the same per-timestep table.
     """
 
-    score_resolution = "raw_native"
+    score_resolution = ScoreResolution.RAW_NATIVE
 
     def __init__(self, model_name: str, params: MeanFloorParams, train: TrainConfig,
                  tta: TTAConfig):
@@ -24,9 +22,7 @@ class MeanFloorExecutor(BaseExecutor):
         self.mean_vec = None
 
     def fit(self, x_train_raw: np.ndarray):
-        t0 = time.perf_counter()
         self.mean_vec = np.asarray(x_train_raw).mean(axis=0)
-        self.train_s = time.perf_counter() - t0
 
     def score(self, x_raw: np.ndarray, **kwargs) -> ScoreResult:
         distances = np.linalg.norm(np.asarray(x_raw) - self.mean_vec, axis=1)

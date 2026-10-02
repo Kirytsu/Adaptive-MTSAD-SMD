@@ -11,6 +11,7 @@ import numpy as np
 from .base import TTAUpdateResult
 from .m2n2 import M2N2Strategy
 from .candi import CANDIStrategy
+from tsad.detectors.base import ScoreResolution
 
 
 class TTAManager:
@@ -77,7 +78,7 @@ class TTAManager:
             # reference sets.
             window = int(self.ctx.cfg.preprocess.window)
             val_scores = np.asarray(self.ctx.scores[executor.model_name]["val"], dtype=np.float64)
-            if executor.score_resolution == "timestep":
+            if executor.score_resolution == ScoreResolution.TIMESTEP:
                 val_scores = val_scores.reshape(-1, window).mean(axis=1)
             return CANDIStrategy(
                 calibration, cfg=self.ctx.cfg.candi, detector=executor,
