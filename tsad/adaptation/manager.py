@@ -36,15 +36,12 @@ class TTAManager:
         Coordinate the TTA update for one executor on one batch.
 
         external_mask, if provided (S3/S4 dynamic threshold), bypasses the
-        strategy's own gating decision — see `TTAStrategy.update`.
+        strategy's own gating decision — see `TTAStrategy.update`. `scores` arrive already
+        capped (`tsad.evaluation.cap_scores`); the manager does not cap them again.
         """
         n = len(scores)
         if not self.enabled or not getattr(executor, "is_adaptive", False):
             return TTAUpdateResult(total_count=n, update_mask=np.zeros(n, dtype=bool))
-
-        if not np.all(np.isfinite(scores)):
-            # 1e6: this project's cap for an infinite score (no reference value)
-            scores = np.nan_to_num(scores, nan=0.0, posinf=1e6, neginf=0.0)
 
         strategy = self._get_strategy(executor)
         return strategy.update(executor, x_batch, scores, external_mask=external_mask)

@@ -72,20 +72,27 @@ def separation(y_true: np.ndarray, anomaly_score: np.ndarray) -> float:
     return (float(np.median(anomalous)) - median) / (1.4826 * mad + 1e-12)
 
 
+def confusion_masks(y_true: np.ndarray, prediction: np.ndarray) -> dict:
+    """Boolean TP/FP/FN/TN masks on the un-adjusted prediction — the one definition of
+    which points count as which, shared by the counts, the plots and the per-feature
+    attribution."""
+    y_true = np.asarray(y_true).astype(np.int32)
+    prediction = np.asarray(prediction).astype(np.int32)
+    return {
+        "TP": (prediction == 1) & (y_true == 1),
+        "FP": (prediction == 1) & (y_true == 0),
+        "FN": (prediction == 0) & (y_true == 1),
+        "TN": (prediction == 0) & (y_true == 0),
+    }
+
+
 def confusion_counts(y_true: np.ndarray, prediction: np.ndarray) -> dict:
     """Raw TP/FP/FN/TN on the un-adjusted prediction — what a micro-average pools across
     machines (`2026-09-21-metrics-aggregation-and-the-oracle-row`): summing these first
     and deriving Precision/Recall/F1 from the sums is the same number sklearn's own
     `average="micro"` would give from the pooled predictions directly, without needing to
     hold every machine's raw arrays in memory at once."""
-    y_true = np.asarray(y_true).astype(np.int32)
-    prediction = np.asarray(prediction).astype(np.int32)
-    return {
-        "TP": int(np.sum((prediction == 1) & (y_true == 1))),
-        "FP": int(np.sum((prediction == 1) & (y_true == 0))),
-        "FN": int(np.sum((prediction == 0) & (y_true == 1))),
-        "TN": int(np.sum((prediction == 0) & (y_true == 0))),
-    }
+    return {name: int(np.sum(mask)) for name, mask in confusion_masks(y_true, prediction).items()}
 
 
 def classification_metrics(y_true: np.ndarray, prediction: np.ndarray) -> dict:

@@ -17,9 +17,9 @@ import pandas as pd
 
 from tsad.config import ExperimentConfig
 from tsad.data import load_asd_machine, load_smd_machine
-from tsad.evaluation import Evaluator, ScoreProcessor
+from tsad.evaluation import Evaluator, ScoreProcessor, cap_scores
 from tsad.thresholds import build_policy
-from tsad.thresholds.registry import quantile_name
+from tsad.thresholds.base import quantile_name, quantile_threshold
 from tsad.data import Preprocessor, expand_windows
 from tsad.context import ExperimentContext
 from tsad.detectors.base import ScoreResolution
@@ -174,7 +174,7 @@ class ExperimentPipeline:
             return
         # CANDI builds its reference sets from these; M2N2 needs only their scores.
         executor.val_windows = x_val
-        executor.point_scores_val = (
+        executor.point_scores_val = cap_scores(
             np.asarray(val_score).reshape(-1)
             if executor.score_resolution == ScoreResolution.TIMESTEP
             else executor.point_scores(x_val).reshape(-1)
@@ -186,7 +186,7 @@ class ExperimentPipeline:
 
     @staticmethod
     def _as_flat_score(scores: np.ndarray) -> np.ndarray:
-        scores = np.asarray(scores, dtype=np.float32)
+        scores = cap_scores(np.asarray(scores, dtype=np.float32))
         if scores.ndim == 2:
             return scores.reshape(-1)
         return scores
@@ -412,7 +412,7 @@ class ExperimentPipeline:
                 dim_points = self._to_points(dim_points)
 
             q_name = quantile_name(self.cfg.threshold.target_fpr)
-            q_value = np.quantile(s_train, 1.0 - self.cfg.threshold.target_fpr)
+            q_value = quantile_threshold(s_train, self.cfg.threshold.target_fpr, method="linear")
             gating_ratio = float(np.mean(s_test < q_value))
             print(f"  [{result.model_name}] Gating Ratio: {gating_ratio:.2%} (Threshold {q_name}: {q_value:.6f})")
 
@@ -448,7 +448,6 @@ class ExperimentPipeline:
                     anomaly_score_train=train_trace,
                     threshold_trace=self._points_for(executor, threshold_trace)
                     if threshold_trace is not None else None,
-                    audit_threshold=False,
                 )
                 continue
 
@@ -469,7 +468,7 @@ class ExperimentPipeline:
                     result.model_name, y_used, prediction, score_points,
                     threshold_value=threshold_value,
                     scenario=result.label,
-                    threshold_method=threshold_method,
+                    threshold_method=policy.name,
                     threshold_type=th_type,
                     dataset=self.dataset,
                     machine=self.machine,
@@ -484,7 +483,7 @@ class ExperimentPipeline:
                     seed=self.cfg.train.seed,
                 )
                 self.ctx.save_artifacts(
-                    result.model_name, result.label.lower(), threshold_method,
+                    result.model_name, result.label.lower(), policy.name,
                     y_used, prediction, score_points,
                     dim_score=dim_points,
                     anomaly_score_train=train_trace,

@@ -28,7 +28,6 @@ import pandas as pd
 from tsad.config import DEVICE, ExperimentConfig
 from experiments import run_experiment
 from tsad.overrides import OverrideError, apply_overrides
-from tsad.thresholds.registry import is_quantile_name, quantile_name
 from tsad.utils import print_runtime_info
 from tsad.reporting import print_aggregate_tables, print_results_table
 
@@ -84,9 +83,8 @@ def _parse_args() -> argparse.Namespace:
         "--target-fpr",
         type=float,
         help="Override cfg.threshold.target_fpr — the one false-alarm rate POT, DSPOT "
-             "and the plain quantile all derive their risk from. Any 'qNN' entry in "
-             "cfg.threshold.static is renamed to match (e.g. q99 -> q99.5 at 0.005), so "
-             "a stale name doesn't have to be edited by hand.",
+             "and the plain quantile all derive their risk from. The 'quantile' policy "
+             "names itself from it (q99 at 0.01, q99.5 at 0.005).",
     )
     p.add_argument(
         "--set",
@@ -142,12 +140,8 @@ def _apply_overrides(cfg: ExperimentConfig, args: argparse.Namespace) -> Experim
     if args.seed is not None:
         sets.append(f"train.seed={args.seed}")
 
-    # target_fpr — rename any "qNN" static entry to match, so build_policy's own
-    # mismatch check (tsad/thresholds/registry.py) doesn't reject the preset's old name.
     if args.target_fpr is not None:
-        q_name = quantile_name(args.target_fpr)
-        renamed = [q_name if is_quantile_name(s) else s for s in cfg.threshold.static]
-        sets += [f"threshold.target_fpr={args.target_fpr}", f"threshold.static={','.join(renamed)}"]
+        sets.append(f"threshold.target_fpr={args.target_fpr}")
 
     # models — restrict by disabling everything not in the list, leaving params untouched.
     # Done before the overrides so `--set models.<name>.enabled=true` can add one back.

@@ -28,6 +28,7 @@ import numpy as np
 
 from experiments.cells.result import CellResult, Scenario
 from tsad.detectors.base import ScoreResolution
+from tsad.evaluation import cap_scores
 from tsad.detectors.registry import detector_input
 
 
@@ -120,6 +121,7 @@ def run_streaming(
     streaming_ths = {n: [] for n in names}
     stats = {n: _UpdateStats() for n in names}
     infer_ms = {n: 0.0 for n in names}
+    n_capped = {n: 0 for n in names}
 
     print(
         f"  [{cell}] Streaming {n_windows} windows | batch={batch_size} | "
@@ -157,6 +159,9 @@ def run_streaming(
             t0 = time.perf_counter()
             batch_scores, batch_dims = executor.score(input_x)
             infer_ms[name] += (time.perf_counter() - t0) * 1000
+            # Capped before the policy, the gate and the reported scores read it.
+            n_capped[name] += int(np.sum(~np.isfinite(batch_scores)))
+            batch_scores = cap_scores(batch_scores)
 
             streaming_scores[name].append(batch_scores)
             if batch_dims is not None:
@@ -184,7 +189,7 @@ def run_streaming(
                                  if executor.score_resolution == ScoreResolution.TIMESTEP
                                  else np.repeat(normal[:, None], window, axis=1))
             update_result = tta_manager.update(
-                executor, input_x, executor.point_scores(input_x), external_mask=external_mask
+                executor, input_x, cap_scores(executor.point_scores(input_x)), external_mask=external_mask
             )
             if update_result is not None:
                 stats[name].add(update_result, batch_labels)
@@ -213,6 +218,8 @@ def run_streaming(
             line += (f"{' |' if tta_manager is not None else ''}"
                      f" DynTh Mean={np.mean(final_ths):.4f} | Anom Rate={np.mean(final_preds):.2%}")
         print(line)
+        if n_capped[name]:
+            print(f"    [WARN] {n_capped[name]} non-finite scores were capped (`cap_scores`).")
 
         if tta_manager is not None:
             note = tta_manager.summary(executor)

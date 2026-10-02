@@ -3,7 +3,10 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
 from pathlib import Path
-from sklearn.metrics import auc, precision_recall_curve, roc_auc_score, roc_curve
+from sklearn.metrics import precision_recall_curve, roc_curve
+
+from tsad.evaluation.metrics import confusion_counts, confusion_masks, get_anomaly_segments, ranking_metrics
+from tsad.thresholds.base import is_quantile_name
 
 TRAIN_TAIL_DIVISOR = 10   # the timeline shows the last n_test / 10 train scores
 
@@ -14,18 +17,6 @@ def _set_title(plt_obj, base_title, meta):
         plt_obj.title(f"{base_title}\n{meta}", fontsize=10, pad=15, wrap=True)
     else:
         plt_obj.title(base_title, fontsize=11, pad=10)
-
-def _get_segments(indices):
-    """Helper to find contiguous segments in indices."""
-    if len(indices) == 0: return []
-    segments = []
-    start = indices[0]
-    for i in range(1, len(indices)):
-        if indices[i] != indices[i-1] + 1:
-            segments.append((start, indices[i-1]))
-            start = indices[i]
-    segments.append((start, indices[-1]))
-    return segments
 
 SCENARIO_LABELS = {
     "S1": "S1: fixed threshold, no adaptation",
@@ -55,7 +46,7 @@ def describe_run(scenario, threshold_method):
     key = threshold_method.lower()
     if key == "dynamic":
         key = next((k for k in ("dspot", "ndt") if k in str(scenario).lower()), "dynamic")
-    if key.startswith("q") and key[1:].replace(".", "").isdigit():
+    if is_quantile_name(key):
         thr = f"{THRESHOLD_LABELS['q']}, {key[1:]}th percentile"
     else:
         thr = THRESHOLD_LABELS.get(key, threshold_method)
@@ -101,9 +92,9 @@ def plot_score_timeline(score_train, score_test, label_test, threshold, save_pat
     n_clipped = int(np.sum(full_scores > top))
 
     # 1. Ground-truth shading (test region only -- labels exist there)
-    anom_segments = _get_segments(np.where(label_test == 1)[0])
+    anom_segments = get_anomaly_segments(label_test)
     for i, (start_i, end_i) in enumerate(anom_segments):
-        ax.axvspan(n_train + start_i, n_train + end_i + 1, facecolor='#FF0000', alpha=0.18,
+        ax.axvspan(n_train + start_i, n_train + end_i, facecolor='#FF0000', alpha=0.18,
                    linewidth=0, label='Ground-truth anomaly' if i == 0 else "", zorder=1)
 
     # 2. Score signal -- train dimmer than test, one continuous trace
@@ -138,13 +129,11 @@ def plot_score_timeline(score_train, score_test, label_test, threshold, save_pat
 
     if prediction is not None:
         prediction = np.asarray(prediction)
-        tp = (prediction == 1) & (label_test == 1)
-        fp = (prediction == 1) & (label_test == 0)
-        fn = (prediction == 0) & (label_test == 1)
+        masks = confusion_masks(label_test, prediction)
         for mask, color, size, name in (
-            (tp, '#2E7D32', 12, 'TP: flagged, was anomalous'),
-            (fp, '#FF8F00', 18, 'FP: flagged, was normal'),
-            (fn, '#D32F2F', 24, 'FN: missed anomaly'),
+            (masks["TP"], '#2E7D32', 12, 'TP: flagged, was anomalous'),
+            (masks["FP"], '#FF8F00', 18, 'FP: flagged, was normal'),
+            (masks["FN"], '#D32F2F', 24, 'FN: missed anomaly'),
         ):
             idx = downsample(np.where(mask)[0])
             if len(idx) > 0:
@@ -196,15 +185,15 @@ def plot_ranking_curves(anomaly_score, label, prediction, save_path: Path, meta=
     if len(np.unique(y)) < 2:
         return
     pred = np.asarray(prediction)[valid]
-    tp = np.sum((pred == 1) & (y == 1))
-    op_recall = tp / max(np.sum(y == 1), 1)
-    op_precision = tp / max(np.sum(pred == 1), 1)
-    op_fpr = np.sum((pred == 1) & (y == 0)) / max(np.sum(y == 0), 1)
+    c = confusion_counts(y, pred)
+    op_recall = c["TP"] / max(c["TP"] + c["FN"], 1)
+    op_precision = c["TP"] / max(c["TP"] + c["FP"], 1)
+    op_fpr = c["FP"] / max(c["FP"] + c["TN"], 1)
 
     precision, recall, _ = precision_recall_curve(y, sc)
-    auprc = auc(recall, precision)   # trapezoid, same as the reported AUPRC
     fpr, tpr, _ = roc_curve(y, sc)
-    auroc = roc_auc_score(y, sc)
+    ranking = ranking_metrics(y, sc)   # the reported AUPRC and AUROC, not a recomputation
+    auprc, auroc = ranking["AUPRC"], ranking["AUROC"]
     base_rate = float(np.mean(y))
 
     fig, (ax_pr, ax_roc) = plt.subplots(1, 2, figsize=(13, 6))
@@ -247,9 +236,10 @@ def plot_feature_importance(dim_score, prediction, label, save_path: Path, meta=
     group. Raw contributions are squared errors that can sit at 10^6 with one sensor
     dominating, so each panel shows every feature's share of the group's total instead.
     """
-    groups = [("TP (Detected)", (prediction == 1) & (label == 1), '#2E7D32'),
-              ("FP (False Alarm)", (prediction == 1) & (label == 0), '#FF8F00'),
-              ("FN (Missed)", (prediction == 0) & (label == 1), '#D32F2F')]
+    masks = confusion_masks(label, prediction)
+    groups = [("TP (Detected)", masks["TP"], '#2E7D32'),
+              ("FP (False Alarm)", masks["FP"], '#FF8F00'),
+              ("FN (Missed)", masks["FN"], '#D32F2F')]
     groups = [g for g in groups if np.any(g[1])]
     if not groups:
         return
@@ -285,9 +275,8 @@ def run_visual_suite(anomaly_score, label, prediction, threshold, art_dir: Path,
 
     # 1. Performance line for the title
     valid = label != -1
-    tp = np.sum((prediction[valid] == 1) & (label[valid] == 1))
-    fp = np.sum((prediction[valid] == 1) & (label[valid] == 0))
-    fn = np.sum((prediction[valid] == 0) & (label[valid] == 1))
+    counts = confusion_counts(label[valid], prediction[valid])
+    tp, fp, fn = counts["TP"], counts["FP"], counts["FN"]
     rate = float(np.mean(prediction[valid])) if valid.any() else 0.0
     fpr_norm = float(np.mean(prediction[(label == 0) & valid])) if np.any((label == 0) & valid) else 0.0
     meta["result"] = (f"TP {tp} | FP {fp} | FN {fn} | flagged {rate:.2%} of test points | "

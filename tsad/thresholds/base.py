@@ -16,9 +16,42 @@ rather than a constant some policies read and others don't.
 """
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from tsad.config import ThresholdConfig
+
+# A static config name like "q99" is a claim about `cfg.target_fpr`. This is the only place
+# that parses or builds one; `registry.build_policy` checks it against the config.
+_Q_NAME = re.compile(r"^q(\d+(?:\.\d+)?)$")
+
+
+def implied_quantile(target_fpr: float) -> float:
+    """The percentile a `target_fpr` implies: 0.01 -> 99, 0.005 -> 99.5."""
+    return round((1.0 - target_fpr) * 100, 6)
+
+
+def quantile_name(target_fpr: float) -> str:
+    """The static name that matches `target_fpr`: 0.01 -> "q99", 0.005 -> "q99.5"."""
+    return f"q{implied_quantile(target_fpr):g}"
+
+
+def parse_quantile_name(name: str) -> float | None:
+    """The percentile a "qNN" name claims ("q99.5" -> 99.5), or None if it is not one."""
+    match = _Q_NAME.match(str(name).strip().lower())
+    return float(match.group(1)) if match else None
+
+
+def is_quantile_name(name: str) -> bool:
+    return parse_quantile_name(name) is not None
+
+
+def quantile_threshold(scores, target_fpr: float, method: str = "higher") -> float:
+    """The (1 - target_fpr) quantile of `scores`. `higher` keeps the admitted rate at or
+    below the target: a lower-interpolated quantile can sit below a calibration score and
+    let it through."""
+    return float(np.quantile(scores, 1.0 - target_fpr, method=method))
 
 
 class ThresholdPolicy:

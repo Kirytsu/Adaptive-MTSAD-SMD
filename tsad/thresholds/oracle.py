@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import numpy as np
 
-from .base import ThresholdPolicy
+from tsad.evaluation.metrics import classification_metrics
+
+from .base import ThresholdPolicy, quantile_threshold
 
 
 class OraclePolicy(ThresholdPolicy):
@@ -27,9 +29,7 @@ class OraclePolicy(ThresholdPolicy):
 
 def search_best_f1(test_scores: np.ndarray, test_labels: np.ndarray, target_fpr: float) -> float:
     """Exhaustive search over ROC candidate thresholds for the best F1 after PA."""
-    from sklearn.metrics import precision_recall_fscore_support, roc_curve
-
-    from tsad.evaluation.metrics import point_adjustment
+    from sklearn.metrics import roc_curve
 
     scores = np.asarray(test_scores, dtype=np.float64).ravel()
     labels = np.asarray(test_labels, dtype=np.int32).ravel()
@@ -37,7 +37,7 @@ def search_best_f1(test_scores: np.ndarray, test_labels: np.ndarray, target_fpr:
     y_valid = labels[valid]
 
     if len(np.unique(y_valid)) < 2:
-        return float(np.quantile(scores, 1.0 - target_fpr, method="higher"))
+        return quantile_threshold(scores, target_fpr)
 
     _, _, candidates = roc_curve(y_valid, scores[valid])
     if len(candidates) > 1000:
@@ -48,10 +48,7 @@ def search_best_f1(test_scores: np.ndarray, test_labels: np.ndarray, target_fpr:
         raw = (scores >= th).astype(np.int32)
         if raw.sum() == 0:
             continue
-        adjusted = point_adjustment(labels, raw)
-        _, _, f1, _ = precision_recall_fscore_support(
-            y_valid, adjusted[valid], average="binary", zero_division=0
-        )
+        f1 = classification_metrics(y_valid, raw[valid])["F1_PA"]
         if f1 > best_f1:
             best_f1, best_th = f1, float(th)
     print(f"    [ORACLE] best F1_PA={best_f1:.4f} @ th={best_th:.4f}")

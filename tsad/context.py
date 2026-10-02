@@ -20,6 +20,7 @@ import pandas as pd
 from tsad.adaptation import TTAManager
 from tsad.reporting import run_visual_suite
 from tsad.config import RUNS_DIR, ExperimentConfig
+from tsad.evaluation.metrics import confusion_masks
 
 
 class ExperimentContext:
@@ -111,7 +112,6 @@ class ExperimentContext:
         dim_score: np.ndarray | None = None,
         anomaly_score_train: np.ndarray | None = None,
         threshold_trace: np.ndarray | None = None,
-        audit_threshold: bool = True,
     ):
         """Saves numpy arrays + plots in a flattened folder (avoids Windows MAX_PATH)."""
         tta_tag = f"_{self.tta_manager.method.lower()}" if "tta" in scenario.lower() else ""
@@ -145,11 +145,9 @@ class ExperimentContext:
 
         # Per-group (TP/FP/FN) feature attribution
         if dim_score is not None:
-            for group_name, mask in [
-                ("tp", (prediction == 1) & (label == 1)),
-                ("fp", (prediction == 1) & (label == 0)),
-                ("fn", (prediction == 0) & (label == 1)),
-            ]:
+            masks = confusion_masks(label, prediction)
+            for group_name in ("tp", "fp", "fn"):
+                mask = masks[group_name.upper()]
                 if np.any(mask):
                     feat_imp = np.mean(dim_score[mask], axis=0)
                     feat_df = pd.DataFrame({
@@ -159,14 +157,6 @@ class ExperimentContext:
                     feat_df.to_csv(art_dir / f"feature_importance_{group_name}.csv", index=False)
                     print(f"    [Feature Importance][{group_name.upper()}] Top-3: "
                           f"{feat_df['Feature_Index'].iloc[:3].tolist()}")
-
-        # Consistency check: the reported threshold must reproduce the reported decisions.
-        # A streaming policy has no single threshold to check against, so it is skipped.
-        if audit_threshold:
-            raw_pred = (anomaly_score >= threshold).astype(int)
-            mismatch = int(np.sum(raw_pred != prediction))
-            if mismatch:
-                print(f"    [DIAG] Prediction Mismatch: {mismatch} points.")
 
         # Plot metadata
         pre = self.cfg.preprocess

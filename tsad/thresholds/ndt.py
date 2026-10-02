@@ -22,6 +22,7 @@ from collections import deque
 import numpy as np
 
 from tsad.config import ThresholdConfig
+from tsad.evaluation.metrics import get_anomaly_segments
 
 from .base import ThresholdPolicy
 
@@ -122,7 +123,7 @@ class NdtPolicy(ThresholdPolicy):
             below = errors[~mask]
             if below.size == 0:
                 continue
-            n_seq = _count_groups(mask)
+            n_seq = len(get_anomaly_segments(mask))
 
             d_mu = (mu - float(np.mean(below))) / mu if mu else 0.0
             d_sigma = (sigma - float(np.std(below))) / sigma
@@ -191,12 +192,6 @@ def _padded_mask(indices: np.ndarray, half_width: int, n: int) -> np.ndarray:
     return mask
 
 
-def _count_groups(mask: np.ndarray) -> int:
-    """Number of contiguous runs of True in a boolean mask."""
-    padded = np.concatenate([[False], mask, [False]])
-    return int(np.sum(padded[1:].astype(int) - padded[:-1].astype(int) == 1))
-
-
 def prune_sequences(errors: np.ndarray, predictions: np.ndarray, p: float) -> np.ndarray:
     """Hundman's pruning: drop sequences whose maxima form a shallow descent.
 
@@ -205,7 +200,7 @@ def prune_sequences(errors: np.ndarray, predictions: np.ndarray, p: float) -> np
     far — those sequences stay anomalous — and anything still marked when the walk ends is
     reclassified as nominal.
     """
-    spans = _spans(predictions)
+    spans = get_anomaly_segments(predictions)
     if not spans:
         return predictions
 
@@ -227,10 +222,3 @@ def prune_sequences(errors: np.ndarray, predictions: np.ndarray, p: float) -> np
         a, b = spans[index]
         kept[a:b] = 0
     return kept
-
-
-def _spans(predictions: np.ndarray) -> list[tuple[int, int]]:
-    """Half-open [start, end) spans of the contiguous runs of 1s."""
-    padded = np.concatenate([[0], np.asarray(predictions, dtype=np.int32), [0]])
-    edges = np.diff(padded)
-    return list(zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)))

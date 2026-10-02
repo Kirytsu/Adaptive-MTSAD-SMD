@@ -121,11 +121,11 @@ class ThresholdConfig:
     the method, not an omission. The calibration batch is not here either — it is the
     validation split.
     """
-    static: list = field(default_factory=lambda: ["q99", "pot", "best_f1"])
+    static: list = field(default_factory=lambda: ["quantile", "pot", "best_f1"])
     dynamic: list = field(default_factory=lambda: ["dspot", "ndt"])
-    # Fraction of normal (calibration) scores a threshold is willing to let through. A
-    # static name like "q99" must match this exactly (`thresholds/registry.py`'s own
-    # check) — change one, change the other, never let a stale name mean something else.
+    # Fraction of normal (calibration) scores a threshold is willing to let through. The
+    # "quantile" policy takes its row name from it (0.01 -> "q99", 0.005 -> "q99.5"); an
+    # explicit "q99" entry must match it exactly (`thresholds/registry.py`'s own check).
     target_fpr: float = 0.01
     # POT/DSPOT: quantile of the initial threshold t, OmniAnomaly's `level` after its
     # `min_extrema` negation (`reference/OmniAnomaly/omni_anomaly/spot.py:186`).

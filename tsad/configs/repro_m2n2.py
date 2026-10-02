@@ -76,7 +76,7 @@ def _base(machine: str, seed: int) -> ExperimentConfig:
         train=TrainConfig(batch_size=BATCH, epochs=10, lr=1e-3, weight_decay=0.0, seed=seed),
         # Off, and detrending off too: the config default turns it on for the thesis grid.
         tta=TTAConfig(method="m2n2", enabled=False, detrend=False),
-        threshold=ThresholdConfig(static=["q99", "best_f1"], dynamic=[]),
+        threshold=ThresholdConfig(static=["quantile", "best_f1"], dynamic=[]),
         scenarios=["s1"],
         models={
             "mlp":     ModelConfig(enabled=True, params=MLPParams(latent_dim=16, score_protocol="m2n2")),

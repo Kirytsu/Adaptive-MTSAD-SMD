@@ -8,25 +8,21 @@ import numpy as np
 
 from tsad.config import ThresholdConfig
 
-from .base import ThresholdPolicy
+from .base import ThresholdPolicy, quantile_name, quantile_threshold
 from .gpd import fit_gpd, gpd_quantile
 
 
 class QuantilePolicy(ThresholdPolicy):
     """The naive static threshold: the (1 - cfg.target_fpr) quantile of validation scores."""
 
-    name = "q99"
-
     def __init__(self, cfg: ThresholdConfig):
         super().__init__(cfg)
         self.target_fpr = cfg.target_fpr
-        self.q = 1.0 - cfg.target_fpr
+        self.name = quantile_name(cfg.target_fpr)   # "q99" at 0.01: the name rows and folders carry
 
     def calibrate(self, val_scores, test_scores=None, test_labels=None) -> float:
         val = np.asarray(val_scores, dtype=np.float64).ravel()
-        # `higher` keeps the admitted rate at or below the target: a lower-interpolated
-        # quantile can sit below a calibration score and let it through.
-        return self._set(np.quantile(val, self.q, method="higher"))
+        return self._set(quantile_threshold(val, self.target_fpr))
 
 
 class PotPolicy(ThresholdPolicy):
@@ -60,7 +56,7 @@ class PotPolicy(ThresholdPolicy):
         if len(peaks) < 10:   # this project's guard (no reference value): too few peaks for a stable GPD fit
             print(f"    [POT] only {len(peaks)} peaks above t — falling back to the "
                   f"{1 - self.risk:.2%} quantile.")
-            return self._set(np.quantile(val, 1.0 - self.risk, method="higher"))
+            return self._set(quantile_threshold(val, self.risk))
         gamma, sigma = fit_gpd(peaks)
         z = gpd_quantile(t, gamma, sigma, n=len(val), n_peaks=len(peaks), risk=self.risk)
         print(f"    [POT] gamma={gamma:.4f} sigma={sigma:.4f} t={t:.4f} -> th={z:.4f}")

@@ -1,5 +1,16 @@
 import numpy as np
 
+# 1e6: this project's cap for an infinite score (no reference value)
+SCORE_CAP = 1e6
+
+
+def cap_scores(scores: np.ndarray) -> np.ndarray:
+    """The one place a NaN or an infinite score becomes a finite one: NaN and -inf to 0,
+    +inf to `SCORE_CAP`. Applied where a detector's scores enter the pipeline (the
+    runner's offline scoring, the streaming loop and the TTA gate), so the threshold, the
+    adaptation gate and the reported scores all see the same numbers."""
+    return np.nan_to_num(np.asarray(scores), nan=0.0, posinf=SCORE_CAP, neginf=0.0)
+
 
 class ScoreProcessor:
     """
@@ -21,11 +32,9 @@ class ScoreProcessor:
 
         The detector declares its direction (see `BaseExecutor.score_direction`). Earlier
         versions inferred it by comparing quantiles of the two splits, which could invert a
-        detector's polarity on a heavy-tailed training distribution.
+        detector's polarity on a heavy-tailed training distribution. The scores arrive
+        already capped (`cap_scores`).
         """
-        # 1e6: this project's cap for an infinite score (no reference value)
-        train = np.nan_to_num(train, nan=0.0, posinf=1e6, neginf=0.0)
-        test = np.nan_to_num(test, nan=0.0, posinf=1e6, neginf=0.0)
         if direction == "lower_is_worse":
             return -train, -test
         if direction != "higher_is_worse":
