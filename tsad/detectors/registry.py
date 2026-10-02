@@ -104,11 +104,11 @@ def build_detector(key: str, params, train, tta, n_feat: int, window: int):
 
 
 def input_key(detector, split: str) -> str:
-    """The data_pack key holding the view this detector consumes, e.g. `x_test_seq`."""
+    """The data-views key holding the view this detector consumes, e.g. `x_test_seq`."""
     view = DETECTORS[detector.registry_key][3]
     return f"x_{split}_{view}"
 
 
-def detector_input(detector, pack: dict, split: str):
-    """The array of `pack` this detector consumes for `split` ("train", "val" or "test")."""
-    return pack[input_key(detector, split)]
+def detector_input(detector, views: dict, split: str):
+    """The array of `views` this detector consumes for `split` ("train", "val" or "test")."""
+    return views[input_key(detector, split)]

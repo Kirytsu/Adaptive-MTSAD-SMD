@@ -63,7 +63,7 @@ class _UpdateStats:
 
 def run_streaming(
     executors,
-    pack: dict,
+    views: dict,
     scores: dict,
     train_s: dict,
     batch_size: int,
@@ -99,20 +99,20 @@ def run_streaming(
         raise ValueError("The dynamic gate is the streaming threshold gating the update; "
                          "it needs both a policy and a TTA manager.")
 
-    n_windows = len(pack["y_test"])
+    n_windows = len(views["y_test"])
     batch_size = max(1, int(batch_size))
-    window = pack["meta"]["window"]
+    window = views["meta"]["window"]
 
     method_tag = tta_manager.method.upper() if tta_manager is not None else None
     dyn_method = next(iter(policies.values())).name if policies is not None else None
     if tta_manager is not None and policies is not None:
-        cell = "S4"
+        tag = "S4"
         scenario = Scenario.S4_GATE if gate == "dynamic" else Scenario.S4_PRED
         scenario_name = f"S4-{'GATE' if gate == 'dynamic' else 'PRED'}+DYN_{dyn_method.upper()}+{method_tag}"
     elif tta_manager is not None:
-        cell, scenario, scenario_name = "S2", Scenario.S2, f"S2+{method_tag}"
+        tag, scenario, scenario_name = "S2", Scenario.S2, f"S2+{method_tag}"
     else:
-        cell, scenario, scenario_name = "S3", Scenario.S3, f"S3+DYN_{dyn_method.upper()}"
+        tag, scenario, scenario_name = "S3", Scenario.S3, f"S3+DYN_{dyn_method.upper()}"
 
     names = [e.model_name for e in executors]
     streaming_scores = {n: [] for n in names}
@@ -124,13 +124,13 @@ def run_streaming(
     n_capped = {n: 0 for n in names}
 
     print(
-        f"  [{cell}] Streaming {n_windows} windows | batch={batch_size} | "
+        f"  [{tag}] Streaming {n_windows} windows | batch={batch_size} | "
         f"TTA={method_tag or 'disabled'}"
         + (f" | dyn_method={dyn_method}" if dyn_method else "")
     )
 
-    y_test = pack["y_test"]
-    y_point = pack["y_test_point"] if tta_manager is not None else None
+    y_test = views["y_test"]
+    y_point = views["y_test_point"] if tta_manager is not None else None
 
     for start in range(0, n_windows, batch_size):
         end = min(start + batch_size, n_windows)
@@ -140,7 +140,7 @@ def run_streaming(
             # only ever built when test windows tile the series (`Preprocessor.process`);
             # a `window_native` detector (CANDI's own protocol, overlapping test windows)
             # has no point-level labels to slice, so this diagnostic falls back to the
-            # window-level "any" labels every stride has (`pack["y_test"]`) —
+            # window-level "any" labels every stride has (`views["y_test"]`) —
             # contamination is reported per window rather than per timestep, which is
             # what CANDI reports too.
             batch_labels = (
@@ -150,7 +150,7 @@ def run_streaming(
 
         for executor in executors:
             name = executor.model_name
-            input_x = detector_input(executor, pack, "test")[start:end]
+            input_x = detector_input(executor, views, "test")[start:end]
 
             # The trend estimate sees the batch before the model does, as in
             # `reference/M2N2/Exp/MLP.py:196`.
@@ -206,7 +206,7 @@ def run_streaming(
 
         # Without a policy the threshold is static and applied post-hoc, so no prediction.
         final_preds = final_ths = None
-        line = f"  - [{name}] {cell}"
+        line = f"  - [{name}] {tag}"
         if tta_manager is not None:
             line += (f" Update_Ratio={model_stats.update_ratio:.2%}"
                      f" | TTA_Contamination={model_stats.contamination:.2%}")
