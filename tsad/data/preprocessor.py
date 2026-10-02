@@ -1,4 +1,6 @@
 import numpy as np
+
+from tsad.config import PreprocessConfig
 from .features import extract_features
 from .scaler import ExperimentScaler
 from .window import align_window_labels, expand_windows, sliding_windows
@@ -24,10 +26,10 @@ class Preprocessor:
     - y_test_raw (point-level labels) preserved for reference.
     """
 
-    def __init__(self, ctx):
-        self.ctx = ctx
-        self.scaler = ExperimentScaler(kind=ctx.cfg.preprocess.scaler)
-        self.feat_scaler = ExperimentScaler(kind=ctx.cfg.preprocess.scaler)
+    def __init__(self, pre: PreprocessConfig):
+        self.pre = pre
+        self.scaler = ExperimentScaler(kind=pre.scaler)
+        self.feat_scaler = ExperimentScaler(kind=pre.scaler)
         # USAD's decoder ends in a Sigmoid and its own design assumes min-max input
         # regardless of what the rest of the run is scaled with — scaling is a method
         # knob for USAD, not a shared protocol constant
@@ -39,7 +41,7 @@ class Preprocessor:
         return np.nan_to_num(data, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
 
     def process(self, raw_data: dict) -> dict:
-        pre = self.ctx.cfg.preprocess
+        pre = self.pre
         window = pre.window
         stride = pre.stride_test
         stride_train = pre.stride_train

@@ -15,6 +15,7 @@ from typing import Iterable
 import numpy as np
 import pandas as pd
 
+from tsad.adaptation import TTACalibration, TTAManager
 from tsad.config import ExperimentConfig
 from tsad.data import load_asd_machine, load_smd_machine
 from tsad.evaluation import Evaluator, ScoreProcessor, cap_scores
@@ -37,7 +38,11 @@ class ExperimentPipeline:
         self.dataset = dataset
         self.machine = machine
         self.ctx: ExperimentContext | None = None
+        self.preprocessor: Preprocessor | None = None
         self.evaluator: Evaluator | None = None
+        self.tta_manager: TTAManager | None = None
+        # Per adaptive model name: what its TTA strategy calibrates on, built while scoring.
+        self.calibration: dict[str, TTACalibration] = {}
         self.score_processor: ScoreProcessor | None = None
         # Timing the runner measures per model name and hands to the cells: fit time, and
         # the time to score the test windows offline (S1's inference time).
@@ -46,8 +51,10 @@ class ExperimentPipeline:
 
     def run(self, model_names: list, scenarios: list):
         self.ctx = ExperimentContext(self.dataset, self.machine, model_names, self.cfg)
-        self.ctx.preprocessor = Preprocessor(self.ctx)
-        self.evaluator = Evaluator(self.ctx)
+        print(f"  [TTA] Initializing with method: "
+              f"{self.cfg.tta.method.upper() if self.cfg.tta.enabled else 'OFF'}")
+        self.preprocessor = Preprocessor(self.cfg.preprocess)
+        self.evaluator = Evaluator(self.cfg.threshold.target_fpr)
         self.score_processor = ScoreProcessor(norm_type=self.cfg.threshold.score_norm)
 
         original_stdout = sys.stdout
@@ -64,7 +71,7 @@ class ExperimentPipeline:
             raw_data = self._load_raw_data()
 
             print("[2/5] Preprocessing data...")
-            self.ctx.data_pack = self.ctx.preprocessor.process(raw_data)
+            self.ctx.data_pack = self.preprocessor.process(raw_data)
 
             print(f"[3/5] Fitting models: {model_names}...")
             executors = self._build_executors(model_names)
@@ -73,6 +80,11 @@ class ExperimentPipeline:
 
             print("[4/5] Scoring train/test windows...")
             self._score_executors(executors, self.ctx.data_pack)
+            # No-op when `tta.enabled` is False; it still exists so cells dispatch uniformly.
+            self.tta_manager = TTAManager(
+                self.cfg.tta, self.cfg.candi, self.ctx.data_pack["meta"]["window"],
+                self.calibration,
+            )
 
             print(f"[5/5] Running scenarios: {scenarios}...")
             for scenario in scenarios:
@@ -164,7 +176,8 @@ class ExperimentPipeline:
             )
 
     def _prepare_gate(self, executor, x_val: np.ndarray, val_score: np.ndarray) -> None:
-        """Give an adaptive detector the frozen threshold its gate needs.
+        """Hand an adaptive detector's strategy what it calibrates on, including the frozen
+        threshold its gate needs.
 
         M2N2 gates per timestep, so the gate threshold is calibrated on per-timestep
         validation scores — the same quantity the stream will produce — rather than on the
@@ -172,17 +185,20 @@ class ExperimentPipeline:
         """
         if not getattr(executor, "is_adaptive", False):
             return
-        # CANDI builds its reference sets from these; M2N2 needs only their scores.
-        executor.val_windows = x_val
-        executor.point_scores_val = cap_scores(
+        point_scores = cap_scores(
             np.asarray(val_score).reshape(-1)
             if executor.score_resolution == ScoreResolution.TIMESTEP
             else executor.point_scores(x_val).reshape(-1)
         )
         policy = build_policy("quantile", self.cfg.threshold)
-        executor.gate_threshold = policy.calibrate(executor.point_scores_val)
-        print(f"  - [{executor.model_name}] gate tau={executor.gate_threshold:.6f} "
-              f"(per-timestep, from {len(executor.point_scores_val)} validation points)")
+        gate_tau = policy.calibrate(point_scores)
+        # CANDI builds its reference sets from the windows; M2N2 needs only the scores.
+        self.calibration[executor.model_name] = TTACalibration(
+            point_scores=point_scores, windows=x_val,
+            scores=self.ctx.scores[executor.model_name]["val"], gate_tau=gate_tau,
+        )
+        print(f"  - [{executor.model_name}] gate tau={gate_tau:.6f} "
+              f"(per-timestep, from {len(point_scores)} validation points)")
 
     @staticmethod
     def _as_flat_score(scores: np.ndarray) -> np.ndarray:
@@ -230,7 +246,7 @@ class ExperimentPipeline:
         # Every cell starts from the fitted model, never from another cell's adaptation.
         for executor in executors:
             executor.restore()
-        self.ctx.tta_manager.reset()
+        self.tta_manager.reset()
 
         if cell is Scenario.S1:
             return run_s1_offline(executors, self.ctx.scores, self.train_s, self.infer_ms)
@@ -247,7 +263,7 @@ class ExperimentPipeline:
             return run_streaming(
                 dl, pack, self.ctx.scores, self.train_s,
                 batch_size=self.cfg.tta.batch_size,
-                tta_manager=self.ctx.tta_manager,
+                tta_manager=self.tta_manager,
             )
 
         if cell is Scenario.S3:
@@ -280,7 +296,7 @@ class ExperimentPipeline:
                 results.extend(run_streaming(
                     dl, pack, self.ctx.scores, self.train_s,
                     batch_size=self.cfg.tta.batch_size,
-                    tta_manager=self.ctx.tta_manager,
+                    tta_manager=self.tta_manager,
                     policies=self._streaming_policies(dm, dl),
                     gate=gate,
                 ))
@@ -337,6 +353,30 @@ class ExperimentPipeline:
         if executor.score_resolution.is_native:   # never expanded
             return np.asarray(values)
         return self._to_points(values)
+
+    def _record(self, result: CellResult, y_true, prediction, score_points, dim_points,
+                threshold_value: float, threshold_method: str, threshold_type: str,
+                audit: bool = True) -> None:
+        """Print the diagnostics, build the row, and hand it to the context."""
+        _print_diagnostics(result.model_name, y_true, prediction, score_points,
+                           threshold_value, audit)
+        row = self.evaluator.evaluate(
+            result.model_name, y_true, prediction, score_points,
+            threshold_value=threshold_value,
+            scenario=result.label,
+            threshold_method=threshold_method,
+            threshold_type=threshold_type,
+            anomaly_score_dim=dim_points,
+            train_mu=self.score_processor.mu,
+            train_std=self.score_processor.std,
+            train_s=result.train_s,
+            update_s=result.update_s,
+            infer_ms=result.infer_ms,
+            tta_contamination=result.tta_contamination,
+            update_ratio=result.update_ratio,
+            seed=self.cfg.train.seed,
+        )
+        self.ctx.add_result(row)
 
     def _evaluate_results(self, scenario_results: list[CellResult], threshold_methods: list, y_point: np.ndarray):
         for result in scenario_results:
@@ -422,24 +462,11 @@ class ExperimentPipeline:
                 th_value = float(np.mean(threshold_trace)) if threshold_trace is not None else 0.0
                 prediction = self._points_for(executor, result.prediction_dyn).astype(np.int32)
 
-                self.evaluator.evaluate(
-                    result.model_name, y_used, prediction, score_points,
-                    threshold_value=th_value,
-                    scenario=result.label,
-                    threshold_method="dynamic",
+                self._record(
+                    result, y_used, prediction, score_points, dim_points,
+                    threshold_value=th_value, threshold_method="dynamic",
                     threshold_type="Adaptive",
-                    dataset=self.dataset,
-                    machine=self.machine,
-                    anomaly_score_dim=dim_points,
-                    train_mu=self.score_processor.mu,
-                    train_std=self.score_processor.std,
-                    train_s=result.train_s,
-                    update_s=result.update_s,
-                    infer_ms=result.infer_ms,
-                    tta_contamination=result.tta_contamination,
-                    update_ratio=result.update_ratio,
-                    seed=self.cfg.train.seed,
-                    audit_threshold=False,   # the threshold moved; one value cannot explain it
+                    audit=False,   # the threshold moved; one value cannot explain it
                 )
                 self.ctx.save_artifacts(
                     result.model_name, result.label.lower(), "dynamic",
@@ -464,23 +491,10 @@ class ExperimentPipeline:
                 print(f"    [{policy.name}] th={threshold_value:.4f} "
                       f"| anomaly rate {float(np.mean(prediction)):.2%}")
 
-                self.evaluator.evaluate(
-                    result.model_name, y_used, prediction, score_points,
-                    threshold_value=threshold_value,
-                    scenario=result.label,
-                    threshold_method=policy.name,
+                self._record(
+                    result, y_used, prediction, score_points, dim_points,
+                    threshold_value=threshold_value, threshold_method=policy.name,
                     threshold_type=th_type,
-                    dataset=self.dataset,
-                    machine=self.machine,
-                    anomaly_score_dim=dim_points,
-                    train_mu=self.score_processor.mu,
-                    train_std=self.score_processor.std,
-                    train_s=result.train_s,
-                    update_s=result.update_s,
-                    infer_ms=result.infer_ms,
-                    tta_contamination=result.tta_contamination,
-                    update_ratio=result.update_ratio,
-                    seed=self.cfg.train.seed,
                 )
                 self.ctx.save_artifacts(
                     result.model_name, result.label.lower(), policy.name,
@@ -488,6 +502,26 @@ class ExperimentPipeline:
                     dim_score=dim_points,
                     anomaly_score_train=train_trace,
                 )
+
+
+def _print_diagnostics(model_name, y_true, prediction, anomaly_score,
+                       threshold_value: float, audit: bool) -> None:
+    """The two one-line checks printed beside each row. `audit` is False for a streaming
+    policy: its threshold moves, so a single reported value cannot reproduce its decisions
+    and the check would only ever fire."""
+    if np.any(y_true == 1):
+        # Printed diagnostic only; nothing downstream reads these percentiles.
+        norm_q = np.percentile(anomaly_score[y_true == 0], [90, 99])
+        anom_q = np.percentile(anomaly_score[y_true == 1], [10, 50])
+        print(f"    [DIST] Normal q90={norm_q[0]:.2f}, q99={norm_q[1]:.2f} "
+              f"| Anom q10={anom_q[0]:.2f}, q50={anom_q[1]:.2f}")
+    if audit:
+        raw_pred = (anomaly_score >= threshold_value).astype(int)
+        mismatch = int(np.sum(raw_pred != prediction))
+        if mismatch:
+            print(f"  [DIAG][{model_name}] Prediction Mismatch: {mismatch} points "
+                  f"({mismatch / len(prediction):.2%}) — the reported threshold does not "
+                  f"reproduce the reported decisions.")
 
 
 def run_experiment(

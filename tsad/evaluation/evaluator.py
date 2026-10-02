@@ -1,8 +1,7 @@
 """Turns one scenario result into one row of metrics.csv.
 
-The Evaluator does no measuring of its own: it assembles the metric functions, prints the
-one-line diagnostics, and hands the row to the context. Everything it receives is
-point-level.
+The Evaluator does no measuring of its own: it assembles the metric functions into a row
+and returns it; the caller records and prints it. Everything it receives is point-level.
 """
 import numpy as np
 
@@ -10,8 +9,8 @@ from .metrics import classification_metrics, debug_metrics, ranking_metrics
 
 
 class Evaluator:
-    def __init__(self, ctx):
-        self.ctx = ctx
+    def __init__(self, target_fpr: float):
+        self.target_fpr = target_fpr
 
     def evaluate(
         self,
@@ -22,8 +21,6 @@ class Evaluator:
         threshold_value: float,
         scenario: str,
         threshold_method: str,
-        dataset: str = "SMD",
-        machine: str = "",
         threshold_type: str = "Unsupervised",
         anomaly_score_dim: np.ndarray = None,
         train_mu: float = 0.0,
@@ -34,11 +31,7 @@ class Evaluator:
         tta_contamination: float = 0.0,
         update_ratio: float = 0.0,
         seed: int = 0,
-        audit_threshold: bool = True,
     ) -> dict:
-        """`audit_threshold` is False for a streaming policy: its threshold moves, so a
-        single reported value cannot reproduce its decisions and the check would only
-        ever fire."""
         if np.any(y_true == -1):
             mask = y_true != -1
             y_true = y_true[mask]
@@ -50,21 +43,6 @@ class Evaluator:
         cls = classification_metrics(y_true, prediction)
         ranking = ranking_metrics(y_true, anomaly_score)
 
-        if np.any(y_true == 1):
-            # Printed diagnostic only; nothing downstream reads these percentiles.
-            norm_q = np.percentile(anomaly_score[y_true == 0], [90, 99])
-            anom_q = np.percentile(anomaly_score[y_true == 1], [10, 50])
-            print(f"    [DIST] Normal q90={norm_q[0]:.2f}, q99={norm_q[1]:.2f} "
-                  f"| Anom q10={anom_q[0]:.2f}, q50={anom_q[1]:.2f}")
-
-        if audit_threshold:
-            raw_pred = (anomaly_score >= threshold_value).astype(int)
-            mismatch = int(np.sum(raw_pred != prediction))
-            if mismatch:
-                print(f"  [DIAG][{model_name}] Prediction Mismatch: {mismatch} points "
-                      f"({mismatch / len(prediction):.2%}) — the reported threshold does not "
-                      f"reproduce the reported decisions.")
-
         debug = debug_metrics(y_true, prediction, anomaly_score, tta_contamination, update_ratio)
 
         row = {
@@ -72,8 +50,6 @@ class Evaluator:
             "Threshold": threshold_method,
             "Threshold_Type": threshold_type,
             "Model": model_name,
-            "Dataset": dataset,
-            "Machine": machine,
             "Seed": int(seed),
             "Precision": round(cls["Precision"], 4),
             "Recall": round(cls["Recall"], 4),
@@ -96,13 +72,12 @@ class Evaluator:
             # normal test points, beside the one `cfg.threshold.target_fpr` aimed at.
             "Test_Normal_FPR": (round(float(np.mean(prediction[y_true == 0])), 4)
                                 if np.any(y_true == 0) else 0.0),
-            "Target_FPR": self.ctx.cfg.threshold.target_fpr,
+            "Target_FPR": self.target_fpr,
             "Train_s": round(train_s, 4),
             "Update_s": round(update_s, 4),
             "Infer_ms": round(infer_ms, 4),
         }
 
-        self.ctx.add_result(row)
         return row
 
 

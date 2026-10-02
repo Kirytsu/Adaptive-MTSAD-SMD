@@ -10,9 +10,9 @@ from .base import TTAStrategy, TTAUpdateResult
 from .candi import CANDIStrategy
 from .detrend import Detrender
 from .m2n2 import M2N2Strategy
-from .manager import TTAManager
+from .manager import TTACalibration, TTAManager
 
 __all__ = [
     "CANDIStrategy", "Detrender", "M2N2Strategy",
-    "TTAManager", "TTAStrategy", "TTAUpdateResult",
+    "TTACalibration", "TTAManager", "TTAStrategy", "TTAUpdateResult",
 ]

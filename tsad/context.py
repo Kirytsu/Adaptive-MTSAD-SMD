@@ -17,7 +17,6 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from tsad.adaptation import TTAManager
 from tsad.reporting import run_visual_suite
 from tsad.config import RUNS_DIR, ExperimentConfig
 from tsad.evaluation.metrics import confusion_masks
@@ -60,21 +59,21 @@ class ExperimentContext:
         self.data_pack = None
         self.executors = []
         self.results = []
-        self.preprocessor = None
         # Per-model train/val/test scores, keyed by model_name — the context's own state,
         # not the detector's: a detector returns what it computed (`score()` -> `ScoreResult`)
         # and never carries a run's scores as one of its own mutable fields
         # (`2026-09-21-module-interfaces`, ticket 08).
         self.scores: dict = {}
 
-        # TTA Manager (no-op when cfg.tta.enabled is False; the manager still
-        # exists so scenarios can dispatch through it uniformly).
-        print(f"  [TTA] Initializing with method: {cfg.tta.method.upper() if cfg.tta.enabled else 'OFF'}")
-        self.tta_manager = TTAManager(self, method=cfg.tta.method, enabled=cfg.tta.enabled)
-
     def add_result(self, row: dict):
-        """Append a result row; print a one-line summary as it streams in."""
-        row.update({"Dataset": self.dataset, "Machine": self.machine})
+        """Append a result row; print a one-line summary as it streams in. Dataset and
+        Machine are this run's, so the row builder leaves them out; they sit after Model."""
+        full = {}
+        for key, value in row.items():
+            full[key] = value
+            if key == "Model":
+                full.update({"Dataset": self.dataset, "Machine": self.machine})
+        row = full
         self.results.append(row)
 
         model = row.get("Model", "?")
@@ -114,7 +113,7 @@ class ExperimentContext:
         threshold_trace: np.ndarray | None = None,
     ):
         """Saves numpy arrays + plots in a flattened folder (avoids Windows MAX_PATH)."""
-        tta_tag = f"_{self.tta_manager.method.lower()}" if "tta" in scenario.lower() else ""
+        tta_tag = f"_{self.cfg.tta.method.lower()}" if "tta" in scenario.lower() else ""
         folder_name = (
             f"{scenario.lower()}{tta_tag}_{model_name}_{threshold_method}"
             .lower().replace(" ", "_")
