@@ -22,7 +22,6 @@ from tsad.evaluation import Evaluator, ScoreProcessor, cap_scores
 from tsad.thresholds import build_policy
 from tsad.thresholds.base import quantile_name, quantile_threshold
 from tsad.data import Preprocessor, expand_windows
-from tsad.context import ExperimentContext
 from tsad.detectors.base import ScoreResolution
 from tsad.detectors.registry import build_detector, detector_input, resolve
 from tsad.utils import Logger
@@ -30,6 +29,10 @@ from tsad.utils import Logger
 from experiments.cells.result import CellResult, Scenario
 from experiments.cells.s1_offline import run_s1_offline
 from experiments.cells.streaming import run_streaming
+from experiments.artifacts import ArtifactWriter
+from experiments.results import ResultCollector
+from experiments.run_folder import RunFolder
+from experiments.seeding import seed_everything
 
 
 class ExperimentPipeline:
@@ -37,7 +40,15 @@ class ExperimentPipeline:
         self.cfg = cfg
         self.dataset = dataset
         self.machine = machine
-        self.ctx: ExperimentContext | None = None
+        self.folder: RunFolder | None = None
+        self.collector: ResultCollector | None = None
+        self.artifacts: ArtifactWriter | None = None
+        self.data_pack: dict | None = None
+        self.executors: list = []
+        # Per-model train/val/test scores, keyed by model name: a detector returns what it
+        # computed (`score()` -> `ScoreResult`) and never carries a run's scores as one of
+        # its own mutable fields.
+        self.scores: dict = {}
         self.preprocessor: Preprocessor | None = None
         self.evaluator: Evaluator | None = None
         self.tta_manager: TTAManager | None = None
@@ -49,8 +60,13 @@ class ExperimentPipeline:
         self.train_s: dict = {}
         self.infer_ms: dict = {}
 
-    def run(self, model_names: list, scenarios: list):
-        self.ctx = ExperimentContext(self.dataset, self.machine, model_names, self.cfg)
+    def run(self, model_names: list, scenarios: list) -> pd.DataFrame:
+        # Seeded per experiment, not once per process: `run.py` runs many experiments in
+        # one process, and each must start from the same RNG state as if it ran alone.
+        seed_everything(self.cfg.train.seed)
+        self.folder = RunFolder(self.dataset, self.machine, model_names, self.cfg)
+        self.collector = ResultCollector(self.dataset, self.machine, self.folder.metrics_file)
+        self.artifacts = ArtifactWriter(self.folder, self.machine, self.cfg)
         print(f"  [TTA] Initializing with method: "
               f"{self.cfg.tta.method.upper() if self.cfg.tta.enabled else 'OFF'}")
         self.preprocessor = Preprocessor(self.cfg.preprocess)
@@ -59,43 +75,43 @@ class ExperimentPipeline:
 
         original_stdout = sys.stdout
         try:
-            log_file = self.ctx.run_dir / "run_log.txt"
-            sys.stdout = Logger(log_file)
+            sys.stdout = Logger(self.folder.log_file)
 
             print("=" * 60)
             print(f"EXPERIMENT: {self.dataset} | Machine: {self.machine}")
-            print(f"Run Path  : {self.ctx.run_dir}")
+            print(f"Run Path  : {self.folder.path}")
             print("=" * 60)
 
             print("\n[1/5] Loading data...")
             raw_data = self._load_raw_data()
 
             print("[2/5] Preprocessing data...")
-            self.ctx.data_pack = self.preprocessor.process(raw_data)
+            self.data_pack = self.preprocessor.process(raw_data)
 
             print(f"[3/5] Fitting models: {model_names}...")
             executors = self._build_executors(model_names)
-            self._fit_executors(executors, self.ctx.data_pack)
-            self.ctx.executors = executors
+            self._fit_executors(executors, self.data_pack)
+            self.executors = executors
 
             print("[4/5] Scoring train/test windows...")
-            self._score_executors(executors, self.ctx.data_pack)
+            self._score_executors(executors, self.data_pack)
             # No-op when `tta.enabled` is False; it still exists so cells dispatch uniformly.
             self.tta_manager = TTAManager(
-                self.cfg.tta, self.cfg.candi, self.ctx.data_pack["meta"]["window"],
+                self.cfg.tta, self.cfg.candi, self.data_pack["meta"]["window"],
                 self.calibration,
             )
 
             print(f"[5/5] Running scenarios: {scenarios}...")
             for scenario in scenarios:
-                results = self._run_scenario(scenario, executors, self.ctx.data_pack)
+                results = self._run_scenario(scenario, executors, self.data_pack)
                 self._evaluate_results(
-                    results, self.cfg.threshold.static, self.ctx.data_pack["y_test_point"]
+                    results, self.cfg.threshold.static, self.data_pack["y_test_point"]
                 )
 
             print("Finalizing & saving results...")
-            self.ctx.save_results()
-            print(f"Metrics saved to: {self.ctx.run_dir / 'metrics.csv'}")
+            df = self.collector.save()
+            print(f"Metrics saved to: {self.folder.metrics_file}")
+            return df
         finally:
             sys.stdout = original_stdout
 
@@ -108,7 +124,7 @@ class ExperimentPipeline:
         return load_asd_machine(self.machine)
 
     def _build_executors(self, model_names: list):
-        pack_meta = self.ctx.data_pack["meta"]
+        pack_meta = self.data_pack["meta"]
         n_feat = pack_meta["n_feat"]
         window = pack_meta["window"]
 
@@ -143,9 +159,9 @@ class ExperimentPipeline:
             executor.snapshot()
 
     def _score_executors(self, executors, pack: dict):
-        """Scores each executor once and stores the result on the context
-        (`self.ctx.scores`), keyed by model name — a detector returns what it computed
-        and never carries a run's scores as one of its own fields (ticket 08)."""
+        """Scores each executor once and stores the result in `self.scores`, keyed by model
+        name — a detector returns what it computed and never carries a run's scores as one
+        of its own fields (ticket 08)."""
         for executor in executors:
             x_train = detector_input(executor, pack, "train")
             x_val = detector_input(executor, pack, "val")
@@ -165,7 +181,7 @@ class ExperimentPipeline:
                 "test": self._as_flat_score(test_score),
                 "dim_test": self._as_flat_dim(test_dim),
             }
-            self.ctx.scores[executor.model_name] = scores
+            self.scores[executor.model_name] = scores
             self._prepare_gate(executor, x_val, scores["val"])
 
             print(
@@ -195,7 +211,7 @@ class ExperimentPipeline:
         # CANDI builds its reference sets from the windows; M2N2 needs only the scores.
         self.calibration[executor.model_name] = TTACalibration(
             point_scores=point_scores, windows=x_val,
-            scores=self.ctx.scores[executor.model_name]["val"], gate_tau=gate_tau,
+            scores=self.scores[executor.model_name]["val"], gate_tau=gate_tau,
         )
         print(f"  - [{executor.model_name}] gate tau={gate_tau:.6f} "
               f"(per-timestep, from {len(point_scores)} validation points)")
@@ -249,7 +265,7 @@ class ExperimentPipeline:
         self.tta_manager.reset()
 
         if cell is Scenario.S1:
-            return run_s1_offline(executors, self.ctx.scores, self.train_s, self.infer_ms)
+            return run_s1_offline(executors, self.scores, self.train_s, self.infer_ms)
 
         if cell.adapts and not self.cfg.tta.enabled:
             print(f"  [{cell.name}] tta.enabled is False — skipping, the cell adapts.")
@@ -261,7 +277,7 @@ class ExperimentPipeline:
                 print("  [S2] No DL models available — skipping S2.")
                 return []
             return run_streaming(
-                dl, pack, self.ctx.scores, self.train_s,
+                dl, pack, self.scores, self.train_s,
                 batch_size=self.cfg.tta.batch_size,
                 tta_manager=self.tta_manager,
             )
@@ -275,7 +291,7 @@ class ExperimentPipeline:
             for dm in self.cfg.threshold.dynamic:
                 print(f"  [S3] Running dynamic thresholding with method: {dm.upper()} (no TTA)")
                 results.extend(run_streaming(
-                    streamable, pack, self.ctx.scores, self.train_s,
+                    streamable, pack, self.scores, self.train_s,
                     batch_size=self.cfg.tta.batch_size,
                     policies=self._streaming_policies(dm, streamable),
                 ))
@@ -294,7 +310,7 @@ class ExperimentPipeline:
                 print(f"  [S4-{'PRED' if gate == 'frozen' else 'GATE'}] "
                       f"TTA + Dynamic threshold ({dm.upper()})")
                 results.extend(run_streaming(
-                    dl, pack, self.ctx.scores, self.train_s,
+                    dl, pack, self.scores, self.train_s,
                     batch_size=self.cfg.tta.batch_size,
                     tta_manager=self.tta_manager,
                     policies=self._streaming_policies(dm, dl),
@@ -327,7 +343,7 @@ class ExperimentPipeline:
             policy = build_policy(method, self.cfg.threshold)
             if not policy.streaming:
                 raise ValueError(f"{method!r} is a static policy; S3/S4 need a streaming one.")
-            policy.calibrate(self.ctx.scores[executor.model_name]["val"])
+            policy.calibrate(self.scores[executor.model_name]["val"])
             policies[executor.model_name] = policy
         return policies
 
@@ -337,7 +353,7 @@ class ExperimentPipeline:
     def _to_points(self, per_window: np.ndarray) -> np.ndarray:
         """One value per window becomes one per timestep, so every number is reported at
         the resolution of the series rather than of the windowing."""
-        meta = self.ctx.data_pack["meta"]
+        meta = self.data_pack["meta"]
         return expand_windows(per_window, meta["window"], meta["stride"])
 
     def _points_for(self, executor, values: np.ndarray) -> np.ndarray:
@@ -356,8 +372,8 @@ class ExperimentPipeline:
 
     def _record(self, result: CellResult, y_true, prediction, score_points, dim_points,
                 threshold_value: float, threshold_method: str, threshold_type: str,
-                audit: bool = True) -> None:
-        """Print the diagnostics, build the row, and hand it to the context."""
+                audit: bool = True) -> dict:
+        """Print the diagnostics, build the row, and hand it to the collector. Returns the stored row."""
         _print_diagnostics(result.model_name, y_true, prediction, score_points,
                            threshold_value, audit)
         row = self.evaluator.evaluate(
@@ -376,7 +392,7 @@ class ExperimentPipeline:
             update_ratio=result.update_ratio,
             seed=self.cfg.train.seed,
         )
-        self.ctx.add_result(row)
+        return self.collector.add(row)
 
     def _evaluate_results(self, scenario_results: list[CellResult], threshold_methods: list, y_point: np.ndarray):
         for result in scenario_results:
@@ -384,13 +400,13 @@ class ExperimentPipeline:
             train_raw = self._as_flat_score(result.anomaly_score_train)
 
             executor = next(
-                (e for e in (self.ctx.executors or []) if e.model_name == result.model_name),
+                (e for e in self.executors if e.model_name == result.model_name),
                 None,
             )
             if executor is None:
                 raise RuntimeError(f"No executor named {result.model_name!r} to evaluate.")
 
-            window = self.ctx.data_pack["meta"]["window"]
+            window = self.data_pack["meta"]["window"]
             # `window_native` is CANDI's own evaluation unit (`reference/CANDI/predictor.py`:
             # one score, one "any"-policy label, per window) — valid at any stride, so it
             # never routes through the point-level `y_point` the tiled protocols need.
@@ -398,9 +414,9 @@ class ExperimentPipeline:
             # one score, one label, per raw timestep, read straight off `y_test_raw`.
             native = executor.score_resolution.is_native
             if executor.score_resolution == ScoreResolution.WINDOW_NATIVE:
-                y_used = self.ctx.data_pack["y_test"]
+                y_used = self.data_pack["y_test"]
             elif executor.score_resolution == ScoreResolution.RAW_NATIVE:
-                y_used = self.ctx.data_pack["y_test_raw"]
+                y_used = self.data_pack["y_test_raw"]
             else:
                 y_used = y_point
             expected = len(y_used) if native else len(y_used) // window
@@ -415,9 +431,9 @@ class ExperimentPipeline:
             # depend on the threshold, so keep them: a threshold sweep then never needs
             # the model rerun.
             if result.scenario.saves_raw_scores:
-                np.savez(
-                    self.ctx.run_dir / f"raw_scores_{result.scenario.value}_{result.model_name}.npz",
-                    val=np.asarray(self.ctx.scores[result.model_name]["val"]),
+                self.artifacts.save_raw_scores(
+                    result.scenario.value, result.model_name,
+                    val=np.asarray(self.scores[result.model_name]["val"]),
                     test=s_test_raw,
                     label=y_used,
                     resolution=executor.score_resolution.value,
@@ -427,7 +443,7 @@ class ExperimentPipeline:
             # Both calls normalise against the same training statistics, so mu/std on the
             # processor stay the training ones whichever split is being oriented.
             _, s_val = self.score_processor.process(
-                train_raw, self.ctx.scores[executor.model_name]["val"], direction=direction
+                train_raw, self.scores[executor.model_name]["val"], direction=direction
             )
             s_train, s_test = self.score_processor.process(
                 train_raw, s_test_raw, direction=direction
@@ -462,15 +478,15 @@ class ExperimentPipeline:
                 th_value = float(np.mean(threshold_trace)) if threshold_trace is not None else 0.0
                 prediction = self._points_for(executor, result.prediction_dyn).astype(np.int32)
 
-                self._record(
+                row = self._record(
                     result, y_used, prediction, score_points, dim_points,
                     threshold_value=th_value, threshold_method="dynamic",
                     threshold_type="Adaptive",
                     audit=False,   # the threshold moved; one value cannot explain it
                 )
-                self.ctx.save_artifacts(
+                self.artifacts.save(
                     result.model_name, result.label.lower(), "dynamic",
-                    y_used, prediction, score_points,
+                    row["Threshold_Value"], y_used, prediction, score_points,
                     dim_score=dim_points,
                     anomaly_score_train=train_trace,
                     threshold_trace=self._points_for(executor, threshold_trace)
@@ -491,14 +507,14 @@ class ExperimentPipeline:
                 print(f"    [{policy.name}] th={threshold_value:.4f} "
                       f"| anomaly rate {float(np.mean(prediction)):.2%}")
 
-                self._record(
+                row = self._record(
                     result, y_used, prediction, score_points, dim_points,
                     threshold_value=threshold_value, threshold_method=policy.name,
                     threshold_type=th_type,
                 )
-                self.ctx.save_artifacts(
+                self.artifacts.save(
                     result.model_name, result.label.lower(), policy.name,
-                    y_used, prediction, score_points,
+                    row["Threshold_Value"], y_used, prediction, score_points,
                     dim_score=dim_points,
                     anomaly_score_train=train_trace,
                 )
@@ -544,5 +560,4 @@ def run_experiment(
     scenarios = list(scenarios) if scenarios is not None else list(cfg.scenarios)
 
     pipeline = ExperimentPipeline(cfg, cfg.data.dataset, machine)
-    pipeline.run(model_names=model_names, scenarios=scenarios)
-    return pipeline.ctx.save_results()
+    return pipeline.run(model_names=model_names, scenarios=scenarios)

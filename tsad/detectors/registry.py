@@ -95,16 +95,9 @@ def build_detector(key: str, params, train, tta, n_feat: int, window: int):
     `train` is `TrainConfig` (epochs, batch size, lr, weight decay, seed); `tta` is
     `TTAConfig`, of which a detector reads only the detrending switch and its `gamma`.
     """
-    display, factory, deep, _, _, params_cls = DETECTORS[key]
+    display, factory, _, _, _, params_cls = DETECTORS[key]
     if not isinstance(params, params_cls):
         raise TypeError(f"{key!r} takes {params_cls.__name__}, got {type(params).__name__}")
-    if deep:
-        # Weight initialisation happens in the factory and batch shuffling in `fit`, and
-        # both draw from torch's global generator. Seeding here, once, before either,
-        # makes the configured seed decide both (M2N2 seeds globally the same way,
-        # `reference/M2N2/utils/tools.py:30`).
-        import torch
-        torch.manual_seed(int(train.seed))
     detector = factory(display, params, train, tta, n_feat, window)
     detector.registry_key = key
     return detector
