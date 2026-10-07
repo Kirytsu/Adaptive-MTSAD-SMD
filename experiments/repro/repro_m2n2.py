@@ -15,7 +15,7 @@ Sources, all under `reference/M2N2/`:
     scripts/baselines/{train,test}/LSTMEncDec.sh  LSTM-AE training command (SMD rows)
     cfgs/train_defaults.yaml, cfgs/test_defaults.yaml    values no SMD script overrides
 
-Usage: `from tsad.configs.repro_m2n2 import build; build("2-1", "mlp_online_detrend")`.
+Usage: `from experiments.repro.repro_m2n2 import build; build("2-1", "mlp_online_detrend")`.
 """
 from tsad.config import (
     CandiConfig, DataConfig, ExperimentConfig, LSTMAEParams, MLPParams, ModelConfig,
@@ -32,22 +32,8 @@ _MLP_TTA = {
     "2-1": {"ttlr": 0.05, "gamma": 0.99},
 }
 
-# Table 1's paper numbers (AUROC, AUPRC, F1), five-trial average, for the machines this
-# project checks against. Comparison data, not configuration — never read by the pipeline.
-PAPER_TABLE1 = {
-    "1-4": {
-        "mlp":  {"AUROC": 0.805, "AUPRC": 0.169, "F1": 0.273},
-        "lstm": {"AUROC": 0.818, "AUPRC": 0.151, "F1": 0.282},
-        "usad": {"AUROC": 0.673, "AUPRC": 0.103, "F1": 0.159},
-        "ours": {"AUROC": 0.845, "AUPRC": 0.354, "F1": 0.463},
-    },
-    "2-1": {
-        "mlp":  {"AUROC": 0.674, "AUPRC": 0.190, "F1": 0.236},
-        "lstm": {"AUROC": 0.727, "AUPRC": 0.251, "F1": 0.283},
-        "usad": {"AUROC": 0.738, "AUPRC": 0.246, "F1": 0.308},
-        "ours": {"AUROC": 0.764, "AUPRC": 0.280, "F1": 0.249},
-    },
-}
+# Table 1's paper numbers live in `scratch/repro/m2n2_paper_table.csv` (read by
+# `paper_check.py`), the one home — not duplicated here.
 
 # Table 3's 2x2 ablation on 2-1 (detrend x TTA), AUROC / AUPRC only (threshold-free).
 PAPER_TABLE3_2_1 = {
@@ -73,7 +59,10 @@ def _base(machine: str, seed: int) -> ExperimentConfig:
         # only on how much data the model trained on — this is what closes that gap.
         preprocess=PreprocessConfig(window=WINDOW, stride_train=STRIDE, stride_test=STRIDE,
                                     scaler="standard", val_fraction=0.02),
-        train=TrainConfig(batch_size=BATCH, epochs=10, lr=1e-3, weight_decay=0.0, seed=seed),
+        # patience=None: M2N2's own EarlyStopping (`reference/M2N2/utils/optim.py:17`) is
+        # never called, so the reproduction runs its fixed 10 epochs.
+        train=TrainConfig(batch_size=BATCH, epochs=10, lr=1e-3, weight_decay=0.0, seed=seed,
+                          patience=None),
         # Off, and detrending off too: the config default turns it on for the thesis grid.
         tta=TTAConfig(method="m2n2", enabled=False, detrend=False),
         threshold=ThresholdConfig(static=["quantile", "best_f1"], dynamic=[]),
