@@ -1,8 +1,8 @@
 """
 Baseline preset — the thesis grid: the config defaults plus the scenarios and models below.
 
-Values follow the vault decision `2026-09-23-thesis-protocol-parameters`; the reproduction
-presets beside this one copy each paper's own settings and never feed this grid.
+Each value and its source is in `tsad/config.py`; the reproduction presets under
+`experiments/repro/` copy each paper's own settings and never feed this grid.
 
 Use:
     python run.py --preset baseline

@@ -4,7 +4,7 @@ Research pipeline for multivariate time-series anomaly detection on the Server M
 Dataset (SMD). The question it measures is whether **streaming thresholds and test-time
 adaptation help each other**, or whether either alone accounts for the gain.
 
-> **Status.** Parameters, detector roster, threshold family and the five-cell design
+> **Status.** Parameters, detector roster, threshold family and the four-cell design
 > described below are wired in code, not just decided — check `tsad/config.py` and
 > `tsad/configs/baseline.py` for the values currently running (the baseline preset runs
 > S1 and S3; adaptation is off until `tta.enabled` is turned on). Claims about the papers
@@ -38,26 +38,25 @@ reports that model updates *without* the detrending module collapse — MSL F1 0
 
 ## Experimental design
 
-Five cells. The threshold axis and the adaptation axis cross, and S4 splits because the
-coupling cannot be tested with a frozen gate.
+Four cells. The threshold axis and the adaptation axis cross. S4 gates its update on the
+streaming threshold itself, because the coupling cannot be tested with a frozen gate.
 
 | Cell | Threshold | Adaptation | What gates the update |
 |---|---|---|---|
 | S1 | static | off | — |
 | S2 | static | on | frozen `tau` |
 | S3 | streaming | off | — |
-| S4-pred | streaming | on | frozen `tau` |
 | S4-gate | streaming | on | the streaming threshold |
 
-S4-pred changes exactly one factor from S2. S4-gate is the coupling condition: when a
-stream drifts upward, a frozen gate is exceeded by nearly every window, the update mask
-empties and adaptation stops when it is most needed. The gap between those two cells is
-the headline measurement.
+S4-gate is the coupling condition: when a stream drifts upward, a frozen gate is exceeded
+by nearly every window, the update mask empties and adaptation stops when it is most
+needed. The gap between S4-gate and S2 (frozen gate, static threshold) and S3 (streaming
+threshold, no adaptation) is the headline measurement.
 
 The gate described above is M2N2's. CANDI selects whole windows by its own rule: a latent
 distance test plus a score test against its own threshold (the (100 − α)th percentile of
-validation scores). In S2 and S4-pred that threshold stays CANDI's own; in S4-gate the
-streaming threshold's decision replaces the score test, so the two S4 cells differ for
+validation scores). In S2 that threshold stays CANDI's own; in S4-gate the
+streaming threshold's decision replaces the score test, so S4-gate differs from S2 for
 CANDI as well (`tsad/adaptation/candi.py`, `CANDIStrategy.curate`).
 
 ### Thresholds
@@ -223,8 +222,8 @@ tsad/              library — knows nothing about the scenarios
   evaluation/        metrics (point-wise, ranking, debug diagnostics)
   reporting/         figure builders, result tables, cross-machine aggregation
 experiments/       composition — the only place S1…S4 exist
-  cells/             s1_offline, and streaming (S2, S3 and S4 are one loop; S4-pred and
-                     S4-gate differ by its `gate` arg)
+  cells/             s1_offline, and streaming (S2, S3 and S4-gate are one loop, with
+                     switches for adaptation, threshold policy and gate)
   runner.py          ExperimentPipeline: load → preprocess → fit → score → cells → evaluate → save
   cli.py, overrides.py, sweep.py     argument parsing, preset + --set resolution, the
                      seed × machine × model loop (what run.py calls)
