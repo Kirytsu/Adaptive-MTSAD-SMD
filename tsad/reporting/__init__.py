@@ -1,1 +1,2 @@
-from .plotting import *
+from .figures import *
+from .tables import *

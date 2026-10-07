@@ -1,6 +1,7 @@
 """The artifact writer: arrays, feature-importance CSVs and plots for one scored cell."""
 from __future__ import annotations
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
@@ -71,10 +72,13 @@ class ArtifactWriter:
                        f"seed {self.cfg.train.seed} | target FPR {self.cfg.threshold.target_fpr:.2%}"),
         }
 
-        run_visual_suite(
-            anomaly_score, label, prediction, threshold, art_dir,
+        figures = run_visual_suite(
+            anomaly_score, label, prediction, threshold,
             meta=meta,
             anomaly_score_train=anomaly_score_train,
             dim_score=dim_score,
             threshold_trace=threshold_trace,
         )
+        for name, fig in figures.items():
+            fig.savefig(art_dir / f"{name}.png")
+            plt.close(fig)

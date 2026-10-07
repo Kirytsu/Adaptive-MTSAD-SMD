@@ -2,7 +2,6 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
-from pathlib import Path
 from sklearn.metrics import precision_recall_curve, roc_curve
 
 from tsad.evaluation.metrics import confusion_counts, confusion_masks, get_anomaly_segments, ranking_metrics
@@ -22,8 +21,7 @@ SCENARIO_LABELS = {
     "S1": "S1: fixed threshold, no adaptation",
     "S2": "S2: fixed threshold + test-time adaptation",
     "S3": "S3: streaming threshold, no adaptation",
-    "S4-PRED": "S4: streaming threshold + adaptation (fixed-threshold gate)",
-    "S4-GATE": "S4: streaming threshold + adaptation (streaming gate)",
+    "S4-GATE": "S4-gate: streaming threshold + adaptation (streaming gate)",
 }
 THRESHOLD_LABELS = {
     "q": "quantile of validation scores",
@@ -53,13 +51,13 @@ def describe_run(scenario, threshold_method):
     return scen, thr
 
 
-def plot_score_timeline(score_train, score_test, label_test, threshold, save_path,
-                        meta=None, threshold_trace=None):
+def plot_score_timeline(score_train, score_test, label_test, threshold, meta=None,
+                        threshold_trace=None):
     """One score-versus-time figure: the last train scores, the test scores, the
     ground-truth anomaly shading, the threshold (fixed line or streaming trace) and the
     TP/FP/FN markers. `meta` is a dict: `model`, `machine`, `scenario`, `threshold_name`,
     `params` (one line of settings), `result` (one line of counts) and `prediction`.
-    """
+    Returns the `Figure`, or `None` when there is nothing to plot."""
     if score_train is None:
         score_train = np.zeros(0)
     # The full train trace is ~10x the test one (stride-1 windows) and would squeeze test
@@ -70,7 +68,7 @@ def plot_score_timeline(score_train, score_test, label_test, threshold, save_pat
     n_test = len(score_test)
     total_len = n_train + n_test
     if total_len == 0:
-        return
+        return None
 
     meta = meta or {}
     full_scores = np.concatenate([score_train, score_test])
@@ -171,19 +169,17 @@ def plot_score_timeline(score_train, score_test, label_test, threshold, save_pat
     ax.text(1.01, 0.42, "\n".join(note), transform=ax.transAxes, fontsize=8.5,
             va="top", color="#444444")
     fig.tight_layout(rect=(0, 0, 0.83, 1))
-    fig.savefig(save_path)
-    plt.close(fig)
+    return fig
 
-def plot_ranking_curves(anomaly_score, label, prediction, save_path: Path, meta=None,
-                        streaming=False):
+def plot_ranking_curves(anomaly_score, label, prediction, meta=None, streaming=False):
     """Two threshold-free views of how well the scores separate anomalies from normal
     points, side by side: precision-recall (with AUPRC) and ROC (with AUROC). The star on
     each is where the threshold actually used lands, so the curves read against the run's
-    real decisions."""
+    real decisions. Returns the `Figure`, or `None` when there is nothing to plot."""
     valid = np.asarray(label) != -1
     y, sc = np.asarray(label)[valid], np.asarray(anomaly_score)[valid]
     if len(np.unique(y)) < 2:
-        return
+        return None
     pred = np.asarray(prediction)[valid]
     c = confusion_counts(y, pred)
     op_recall = c["TP"] / max(c["TP"] + c["FN"], 1)
@@ -227,14 +223,14 @@ def plot_ranking_curves(anomaly_score, label, prediction, save_path: Path, meta=
         guide += chr(10) + "A streaming threshold moves over time, so its star can fall below the curve."
     fig.suptitle(f"{meta}" + chr(10) + guide, fontsize=10)
     fig.tight_layout(rect=(0, 0, 1, 0.88))
-    fig.savefig(save_path)
-    plt.close(fig)
+    return fig
 
-def plot_feature_importance(dim_score, prediction, label, save_path: Path, meta=None, top_n=10):   # top_n: sensors shown; a plotting choice
+def plot_feature_importance(dim_score, prediction, label, meta=None, top_n=10):   # top_n: sensors shown; a plotting choice
     """
     Plot H: Feature Attribution (IPS - Importance Per Sensor), one panel per decision
     group. Raw contributions are squared errors that can sit at 10^6 with one sensor
     dominating, so each panel shows every feature's share of the group's total instead.
+    Returns the `Figure`, or `None` when there is nothing to plot.
     """
     masks = confusion_masks(label, prediction)
     groups = [("TP (Detected)", masks["TP"], '#2E7D32'),
@@ -242,7 +238,7 @@ def plot_feature_importance(dim_score, prediction, label, save_path: Path, meta=
               ("FN (Missed)", masks["FN"], '#D32F2F')]
     groups = [g for g in groups if np.any(g[1])]
     if not groups:
-        return
+        return None
 
     fig, axes = plt.subplots(1, len(groups), figsize=(5 * len(groups) + 1, 5), squeeze=False)
     for ax, (name, mask, color) in zip(axes[0], groups):
@@ -259,19 +255,19 @@ def plot_feature_importance(dim_score, prediction, label, save_path: Path, meta=
     fig.suptitle("Feature Attribution: Top Contributors to Anomaly Score" +
                  (f"\n{meta.splitlines()[0]}" if meta else ""), fontsize=10)
     fig.tight_layout()
-    fig.savefig(save_path)
-    plt.close(fig)
+    return fig
 
-def run_visual_suite(anomaly_score, label, prediction, threshold, art_dir: Path, meta=None,
-                     anomaly_score_train=None, dim_score=None, threshold_trace=None):
+def run_visual_suite(anomaly_score, label, prediction, threshold, meta=None,
+                     anomaly_score_train=None, dim_score=None, threshold_trace=None) -> dict:
     """
-    Executes the research visualization suite: one composite score-timeline figure, the PR
+    Builds the research visualization suite: one composite score-timeline figure, the PR
     curve, and feature attribution when a detector reports per-feature scores. `meta` is a
     dict of `model`, `machine`, `scenario`, `threshold_name` and `params` (see
-    `plot_score_timeline`).
+    `plot_score_timeline`). Returns `{name: Figure}` for the caller (the artifact writer)
+    to save; a name is left out when its plot had nothing to draw.
     """
-    art_dir.mkdir(parents=True, exist_ok=True)
     meta = dict(meta or {})
+    figures = {}
 
     # 1. Performance line for the title
     valid = label != -1
@@ -284,68 +280,24 @@ def run_visual_suite(anomaly_score, label, prediction, threshold, art_dir: Path,
     meta["prediction"] = prediction
 
     # 2. The one score-versus-time figure
-    plot_score_timeline(anomaly_score_train, anomaly_score, label, threshold,
-                        art_dir / "score_timeline.png", meta=meta,
-                        threshold_trace=threshold_trace)
+    fig = plot_score_timeline(anomaly_score_train, anomaly_score, label, threshold,
+                              meta=meta, threshold_trace=threshold_trace)
+    if fig is not None:
+        figures["score_timeline"] = fig
 
     # 3. The curves do not depend on the threshold, so the title carries only the run header.
     header = " | ".join(x for x in (meta.get("model"), f"SMD machine {meta['machine']}"
                                     if meta.get("machine") else "",
                                     describe_run(meta.get("scenario", ""), meta.get("threshold_name", ""))[0])
                         if x)
-    plot_ranking_curves(anomaly_score, label, prediction, art_dir / "plot_ranking_curves.png",
-                        header, streaming=threshold_trace is not None)
+    fig = plot_ranking_curves(anomaly_score, label, prediction, meta=header,
+                              streaming=threshold_trace is not None)
+    if fig is not None:
+        figures["plot_ranking_curves"] = fig
 
     if dim_score is not None:
-        plot_feature_importance(dim_score, prediction, label,
-                                art_dir / "plot_feature_importance.png", header)
+        fig = plot_feature_importance(dim_score, prediction, label, meta=header)
+        if fig is not None:
+            figures["plot_feature_importance"] = fig
 
-def print_results_table(df):
-    """Prints a formatted table of experiment results — one row per (machine, seed,
-    scenario, model, threshold). Contamination/update ratio/separation are the
-    diagnostics that explain a row without being part of the claim
-    (`tsad/evaluation/metrics.py`'s `debug_metrics`), not just something in the CSV."""
-    if df.empty:
-        print("No results to display.")
-        return
-    cols = ["Scenario", "Model", "Threshold_Type", "Threshold", "Seed", "F1", "F1_PA",
-            "Event_Recall", "Avg_Delay", "AUPRC", "AUROC", "TTA_Contamination",
-            "Update_Ratio", "Sep_Gap", "Dataset", "Machine"]
-    present = [c for c in cols if c in df.columns]
-    display_df = df[present] if present else df
-    try:
-        from tabulate import tabulate
-        print(tabulate(display_df, headers='keys', tablefmt='psql', showindex=False))
-    except ModuleNotFoundError:
-        print(display_df.to_string(index=False))
-
-
-def print_aggregate_tables(df):
-    """The three aggregations `2026-09-21-metrics-aggregation-and-the-oracle-row` asks
-    for, printed after the per-machine table (`tsad/reporting/aggregate.py`)."""
-    from tsad.reporting.aggregate import aggregate_results
-
-    aggregated = aggregate_results(df)
-    titles = {
-        "simple": "SIMPLE (every machine/seed row is one sample)",
-        "macro": "MACRO (every machine counts once, averaged over its own seeds first)",
-        "micro": "MICRO (pooled confusion counts; F1_PA and AUROC/AUPRC have no micro form)",
-    }
-    for key, title in titles.items():
-        table = aggregated[key]
-        print(f"\n--- {title} ---")
-        if table.empty:
-            print("No rows to aggregate.")
-            continue
-        try:
-            from tabulate import tabulate
-            print(tabulate(table, headers='keys', tablefmt='psql', showindex=False,
-                            floatfmt=".4f"))
-        except ModuleNotFoundError:
-            print(table.to_string(index=False))
-
-def save_results_table(df, save_path: Path):
-    """Saves the results dataframe to CSV."""
-    save_path.parent.mkdir(parents=True, exist_ok=True)
-    df.to_csv(save_path, index=False)
-
+    return figures
