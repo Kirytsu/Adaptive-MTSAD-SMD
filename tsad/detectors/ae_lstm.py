@@ -1,10 +1,20 @@
-"""
-LSTM-based Encoder-Decoder for multivariate time-series anomaly detection.
+"""Recurrent (LSTM/GRU) autoencoder for multivariate time-series anomaly detection.
 
-Architecture (`reference/M2N2/models/LSTMEncDec.py`):
+One shared implementation, parametrised by the recurrent layer (`nn.LSTM` or `nn.GRU`),
+backs both registry entries: `ae_lstm` (the model this module is named for) and `ae_gru`,
+its sibling. They differ only in which `nn.RNNBase` subclass they build and their own
+params dataclass (`LSTMAEParams`/`GRUAEParams`); the reconstruction, scoring, calibration
+and TTA code below is identical for both.
+
+Architecture (`reference/M2N2/models/LSTMEncDec.py`), LSTM case:
   Encoder: LSTM(n_feat → hidden), num_layers=3, dropout=0.1
   Decoder: LSTM(n_feat → hidden), num_layers=3, fed its own previous output
   Output:  Linear(hidden → n_feat), the sequence reversed before it is returned
+GRU swaps the recurrent layer only — same autoregressive zero-start decoder, same
+reversed-sequence output. Not a port of any paper for the GRU case (M2N2 ships no GRU
+encoder-decoder); this project's own design, reusing the LSTM sibling's conventions. GRU
+carries no separate cell state (`hidden` is a plain tensor, not an `(h, c)` pair) — the only
+place that matters is `representations()`, which branches on it.
 
 Scoring (Malhotra et al. 2016, Sec 2.2 — paper over M2N2's own port):
   1. Reconstruction error is the ABSOLUTE difference, e(i) = |x(i) - x'(i)|. M2N2's own
@@ -25,34 +35,34 @@ Reference:
   the training step, not a TTA protocol)
   Malhotra et al., "LSTM-based Encoder-Decoder for Multi-sensor Anomaly Detection", 2016.
 """
-import time
-
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import torch.optim as optim
-from torch.utils.data import DataLoader, TensorDataset
 
-from tsad.config import DEVICE, LSTMAEParams, TrainConfig, TTAConfig
-from tsad.detectors.base import BaseExecutor, ScoreResolution, ScoreResult
+from tsad.config import DEVICE, TrainConfig, TTAConfig
+from tsad.detectors.base import Detector, ScoreResolution, ScoreResult
 
 
 class _Decoder(nn.Module):
-    """One LSTM step in feature space, plus the linear head that emits the next value."""
+    """One recurrent step in feature space, plus the linear head that emits the next value."""
 
-    def __init__(self, n_feat: int, hidden: int, n_layers: int, dropout: float):
+    def __init__(self, rnn_cls, n_feat: int, hidden: int, n_layers: int, dropout: float):
         super().__init__()
-        self.lstm = nn.LSTM(n_feat, hidden, n_layers, batch_first=True, dropout=dropout)
+        self.rnn = rnn_cls(n_feat, hidden, n_layers, batch_first=True, dropout=dropout)
         self.fc = nn.Linear(hidden, n_feat)
 
     def forward(self, x: torch.Tensor, hidden):
-        out, hidden = self.lstm(x, hidden)
+        out, hidden = self.rnn(x, hidden)
         return self.fc(out), hidden
 
 
-class LSTMAutoencoder(nn.Module):
-    """Malhotra's LSTM encoder-decoder, as `reference/M2N2/models/LSTMEncDec.py:79-90`.
+class RecurrentAutoencoder(nn.Module):
+    """Malhotra's LSTM encoder-decoder, as `reference/M2N2/models/LSTMEncDec.py:79-90`,
+    parametrised by the recurrent layer so the GRU sibling detector reuses the same forward
+    pass (GRU carries no separate cell state, but the loop below only ever forwards
+    `hidden` opaquely between encoder and decoder — nothing here unpacks its shape).
 
     The encoder reads the window and hands over its state. The decoder starts from a zero
     vector in feature space, and each step's output becomes the next step's input, so the
@@ -62,11 +72,12 @@ class LSTMAutoencoder(nn.Module):
     hardest.
     """
 
-    def __init__(self, n_feat: int, hidden: int = 128, n_layers: int = 3, dropout: float = 0.1):
+    def __init__(self, rnn_cls, n_feat: int, hidden: int = 128, n_layers: int = 3,
+                 dropout: float = 0.1):
         super().__init__()
         d = dropout if n_layers > 1 else 0.0
-        self.encoder = nn.LSTM(n_feat, hidden, n_layers, batch_first=True, dropout=d)
-        self.reconstruct_decoder = _Decoder(n_feat, hidden, n_layers, d)
+        self.encoder = rnn_cls(n_feat, hidden, n_layers, batch_first=True, dropout=d)
+        self.reconstruct_decoder = _Decoder(rnn_cls, n_feat, hidden, n_layers, d)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         batch, length, n_feat = x.shape
@@ -82,13 +93,17 @@ class LSTMAutoencoder(nn.Module):
         return torch.cat(steps, dim=1)[:, reversed_index, :]
 
 
-class AEExecutor(BaseExecutor):
+class RecurrentAEDetector(Detector):
+    """Backs both `ae_lstm` and `ae_gru`; `rnn_cls` and `log_tag` are the only things the
+    two registry entries pass differently (see `tsad/detectors/registry.py`)."""
+
     score_resolution = ScoreResolution.TIMESTEP
 
-    def __init__(self, model_name: str, n_feat: int, params: LSTMAEParams,
-                 train: TrainConfig, tta: TTAConfig):
+    def __init__(self, model_name: str, n_feat: int, params, train: TrainConfig,
+                 tta: TTAConfig, rnn_cls, log_tag: str):
         super().__init__(model_name, params, train, tta)
-        self.model_obj = LSTMAutoencoder(
+        self.model_obj = RecurrentAutoencoder(
+            rnn_cls,
             n_feat=n_feat,
             hidden=params.hidden,
             n_layers=params.n_layers,
@@ -96,6 +111,7 @@ class AEExecutor(BaseExecutor):
         )
         self.model_obj.to(DEVICE)
         self.is_adaptive = True
+        self._log_tag = log_tag
 
         # Mahalanobis statistics (fitted after training)
         self.error_mu: np.ndarray | None = None   # (C,)
@@ -104,6 +120,11 @@ class AEExecutor(BaseExecutor):
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+    def _point_errors(self, x: torch.Tensor) -> torch.Tensor:
+        """Plain squared error, `A = E.mean(dim=2)` (B, L) — the M2N2 TTA convention, not
+        the Mahalanobis distance `compute_score` uses for the reported score."""
+        return ((x - self._reconstruct(x)) ** 2).mean(dim=2)
+
     def _recon_error_tensor(self, x: torch.Tensor, recon: torch.Tensor) -> torch.Tensor:
         """Element-wise absolute error (B, L, C).
 
@@ -149,31 +170,8 @@ class AEExecutor(BaseExecutor):
     # ------------------------------------------------------------------
     # Training
     # ------------------------------------------------------------------
-    def fit(self, x_train_seq: np.ndarray):
-        _, self._window, self._n_feat = x_train_seq.shape
-        self.build_detrender(self._n_feat)
-        epochs = self.train.epochs
-        batch_size = self.train.batch_size
-        opt = optim.Adam(self.model_obj.parameters(), lr=self.train.lr,
-                         weight_decay=self.train.weight_decay)
-
-        x = torch.from_numpy(x_train_seq.astype(np.float32))
-        loader = DataLoader(TensorDataset(x), batch_size=batch_size, shuffle=True)
-
-        for epoch in range(epochs):
-            self.model_obj.train()
-            epoch_loss = 0.0
-            for (b,) in loader:
-                b = b.to(DEVICE)
-                opt.zero_grad()
-                loss = F.mse_loss(self.model_obj(b), b)
-                loss.backward()
-                opt.step()
-                epoch_loss += loss.item()
-            if epoch == 0 or (epoch + 1) % max(1, epochs // 5) == 0:
-                print(f"    [LSTM-AE] Epoch {epoch+1}/{epochs} | Loss: {epoch_loss/len(loader):.6f}")
-
-        self.model_obj.eval()
+    def fit(self, x_train_seq: np.ndarray, x_val: np.ndarray = None):
+        self.fit_reconstruction(x_train_seq, self._log_tag, optimizer_cls=optim.Adam, x_val=x_val)
 
     # ------------------------------------------------------------------
     # Calibration
@@ -187,14 +185,8 @@ class AEExecutor(BaseExecutor):
         on a held-out normal split (v_N1, 2016 Section 3), which is what this does.
         """
         self.model_obj.eval()
-        x = torch.from_numpy(x_val.astype(np.float32))
-        errors = []
-        for i in range(0, len(x), 256):
-            b = x[i:i + 256].to(DEVICE)
-            recon = self._reconstruct(b)
-            errors.append(self._recon_error_tensor(b, recon).cpu().numpy())
-
-        errors_np = np.concatenate(errors, axis=0)             # (N, L, C)
+        errors_np = self.batched(
+            x_val, lambda b: self._recon_error_tensor(b, self._reconstruct(b)).cpu().numpy())
         N, L, C = errors_np.shape
         flat = errors_np.reshape(N * L, C)
 
@@ -202,7 +194,7 @@ class AEExecutor(BaseExecutor):
         cov = np.cov(flat.T)                                   # (C, C)
         self.error_ic = (np.array([[1.0 / (cov.item() + 1e-10)]]) if C == 1
                          else np.linalg.pinv(cov))
-        print(f"    [LSTM-AE] Mahalanobis stats from {N * L} validation points "
+        print(f"    [{self._log_tag}] Mahalanobis stats from {N * L} validation points "
               f"| mu norm={np.linalg.norm(self.error_mu):.4f}")
 
     # ------------------------------------------------------------------
@@ -211,41 +203,39 @@ class AEExecutor(BaseExecutor):
     def _reconstruct(self, b: torch.Tensor) -> torch.Tensor:
         """Detrend in, reconstruct, trend back — so the error is on the original scale —
         inside CANDI's side-networks when they are attached."""
-        return self.side_out(self.retrend(self.model_obj(self.detrend(self.side_in(b)))))
+        return self.reconstruct_through(self.model_obj, b)
 
     @torch.no_grad()
     def representations(self, x_seq) -> np.ndarray:
         """The encoder's last-layer final hidden state, L2-normalised: the state it hands
         the decoder, so the whole window is summarised in it. CANDI defines FPM's space
         only for its own backbones (`reference/CANDI/models/mlp/modeling_mlp.py:60-72`,
-        encoder output); this is the LSTM counterpart, a choice of this project."""
+        encoder output); this is the recurrent counterpart, a choice of this project.
+
+        LSTM hands back an `(h, c)` pair; GRU hands back `h` alone — branch on which, don't
+        assume the tuple shape."""
         self.model_obj.eval()
         x = torch.as_tensor(np.asarray(x_seq, dtype=np.float32)).to(DEVICE)
-        _, (h, _) = self.model_obj.encoder(self.detrend(self.side_in(x)))
+        _, hidden = self.model_obj.encoder(self.detrend(self.side_in(x)))
+        h = hidden[0] if isinstance(hidden, tuple) else hidden
         return F.normalize(h[-1], p=2, dim=1).cpu().numpy()
 
     @torch.no_grad()
     def point_scores(self, x_seq: np.ndarray) -> np.ndarray:
         """One score per timestep, `A = E.mean(dim=2)` in the reference."""
         self.model_obj.eval()
-        x = torch.from_numpy(x_seq.astype(np.float32))
-        out = []
-        for i in range(0, len(x), 256):
-            b = x[i:i + 256].to(DEVICE)
-            out.append(((b - self._reconstruct(b)) ** 2).mean(dim=2).cpu().numpy())
-        return np.concatenate(out)
+        return self.batched(x_seq, lambda b: self._point_errors(b).cpu().numpy())
 
     @torch.no_grad()
     def score(self, x_seq: np.ndarray) -> ScoreResult:
         self.model_obj.eval()
-        x = torch.from_numpy(x_seq.astype(np.float32))
-        scores, dims = [], []
-        for i in range(0, len(x), 256):
-            b = x[i:i + 256].to(DEVICE)
+
+        def step(b):
             recon = self._reconstruct(b)
-            scores.append(self.compute_score(b, recon))
-            dims.append(self.compute_dim_score(b, recon))
-        return ScoreResult(np.concatenate(scores), np.concatenate(dims))
+            return self.compute_score(b, recon), self.compute_dim_score(b, recon)
+
+        scores, dims = self.batched(x_seq, step)
+        return ScoreResult(scores, dims)
 
     # ------------------------------------------------------------------
     # TTA Update — M2N2 protocol
@@ -254,42 +244,8 @@ class AEExecutor(BaseExecutor):
     #   Updates only on windows flagged as "normal" (mask == True).
     # ------------------------------------------------------------------
     def update(self, x_batch: np.ndarray, mask: np.ndarray, optimizer=None) -> None:
-        mask_np = np.asarray(mask, dtype=bool)
-        if not mask_np.any():
-            return
-
-        if optimizer is None:
-            raise ValueError(
-                "update() requires an optimizer; the TTA strategy owns it "
-                "(see tsad/adaptation/base.py)."
-            )
-
-        # Eval mode is this project's choice, not the reference's. M2N2's online loop
-        # (`reference/M2N2/Exp/MLP.py:173-217`) never calls eval() or train(), so its
-        # model adapts in PyTorch's default train mode; its MLP has no dropout or batch
-        # norm, so there the mode changes nothing. Here it keeps dropout from perturbing
-        # the adaptation step.
-        self.model_obj.eval()
-        x = torch.from_numpy(x_batch.astype(np.float32)).to(DEVICE)
-        recon = self._reconstruct(x)
-
-        # Point-level MSE (B, L) — use raw MSE, not Mahalanobis, for stability
-        A = ((x - recon) ** 2).mean(dim=2)  # (B, L)
-
-        # Broadcast window mask (B,) → (B, L)
-        mask_t = torch.from_numpy(mask_np).to(DEVICE)
-        if mask_t.ndim == 1:
-            mask_2d = mask_t.unsqueeze(1).expand_as(A).float()
-        else:
-            mask_2d = mask_t.float().reshape_as(A)
-
-        # `(A * mask).mean()` — over every timestep in the batch, not only the selected
-        # ones (`reference/M2N2/Exp/MLP.py:215`). Dividing by the selection instead makes
-        # the step size independent of how much of the batch was usable, which is a
-        # different learning rate schedule from the one the method specifies.
-        optimizer.zero_grad()
-        loss = (A * mask_2d).mean()
-        loss.backward()
-        optimizer.step()
-
-        self.model_obj.eval()
+        # disable_cudnn=True: eval-mode is this project's choice (keeps dropout from
+        # perturbing the adaptation step), but a CUDA cudnn LSTM/GRU refuses to backward
+        # through a forward it ran in eval mode; forcing the generic path for this call
+        # only sidesteps that without changing the computed gradient.
+        self.masked_tta_update(x_batch, mask, optimizer, self._point_errors, disable_cudnn=True)

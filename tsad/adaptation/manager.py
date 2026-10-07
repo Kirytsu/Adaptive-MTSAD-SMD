@@ -1,5 +1,5 @@
 """
-TTA Manager: dispatches per-executor adaptation strategies.
+TTA Manager: dispatches per-detector adaptation strategies.
 
 The strategies themselves (M2N2 / CANDI) decide what to learn from and own the
 optimizer. No separate drift detector is needed — the previous ADWIN-based reset
@@ -24,15 +24,15 @@ class TTACalibration:
     point_scores: np.ndarray   # per-timestep validation scores, capped
     windows: np.ndarray        # validation windows (CANDI's latent reference sets)
     scores: np.ndarray         # the detector's own validation scores, at its own resolution
-    gate_tau: float            # the frozen gate threshold (M2N2; S2 and S4-pred)
+    gate_tau: float            # the frozen gate threshold (M2N2's gate in S2)
 
 
 class TTAManager:
-    """Owns one strategy per executor and dispatches `update()` calls."""
+    """Owns one strategy per detector and dispatches `update()` calls."""
 
     def __init__(self, tta: TTAConfig, candi: CandiConfig, window: int,
                  calibration: dict[str, TTACalibration]):
-        """`calibration` maps model name to its `TTACalibration`; an executor without an
+        """`calibration` maps model name to its `TTACalibration`; a detector without an
         entry cannot be adapted."""
         self.tta = tta
         self.candi = candi
@@ -42,42 +42,42 @@ class TTAManager:
         self.enabled = tta.enabled
         self._strategies = {}
 
-    def summary(self, executor) -> str | None:
-        strategy = self._strategies.get(executor.model_name)
+    def summary(self, detector) -> str | None:
+        strategy = self._strategies.get(detector.model_name)
         return strategy.summary() if strategy else None
 
     def reset(self) -> None:
         """Drop every strategy, so the next scenario starts fresh."""
         self._strategies.clear()
 
-    def update(self, executor, x_batch: np.ndarray, scores: np.ndarray, external_mask: np.ndarray = None) -> TTAUpdateResult:
+    def update(self, detector, x_batch: np.ndarray, scores: np.ndarray, external_mask: np.ndarray = None) -> TTAUpdateResult:
         """
-        Coordinate the TTA update for one executor on one batch.
+        Coordinate the TTA update for one detector on one batch.
 
-        external_mask, if provided (S3/S4 dynamic threshold), bypasses the
+        external_mask, if provided (S4-gate's dynamic threshold), bypasses the
         strategy's own gating decision — see `TTAStrategy.update`. `scores` arrive already
         capped (`tsad.evaluation.cap_scores`); the manager does not cap them again.
         """
         n = len(scores)
-        if not self.enabled or not getattr(executor, "is_adaptive", False):
+        if not self.enabled or not getattr(detector, "is_adaptive", False):
             return TTAUpdateResult(total_count=n, update_mask=np.zeros(n, dtype=bool))
 
-        strategy = self._get_strategy(executor)
-        return strategy.update(executor, x_batch, scores, external_mask=external_mask)
+        strategy = self._get_strategy(detector)
+        return strategy.update(detector, x_batch, scores, external_mask=external_mask)
 
-    def _get_strategy(self, executor):
-        name = executor.model_name
+    def _get_strategy(self, detector):
+        name = detector.model_name
         if name not in self._strategies:
-            self._strategies[name] = self._build_strategy(executor)
+            self._strategies[name] = self._build_strategy(detector)
         return self._strategies[name]
 
-    def _build_strategy(self, executor):
+    def _build_strategy(self, detector):
         """Strategies gate at the resolution the stream arrives in, so they calibrate on
         the per-timestep validation scores the caller prepared, not on training scores."""
-        cal = self.calibration.get(executor.model_name)
+        cal = self.calibration.get(detector.model_name)
         if cal is None:
             raise ValueError(
-                f"{executor.model_name} has no per-timestep validation scores; the runner "
+                f"{detector.model_name} has no per-timestep validation scores; the runner "
                 "prepares them before any scenario runs."
             )
 
@@ -90,10 +90,10 @@ class TTAManager:
             # detector reports per timestep, and the windows themselves for its latent
             # reference sets.
             val_scores = np.asarray(cal.scores, dtype=np.float64)
-            if executor.score_resolution == ScoreResolution.TIMESTEP:
+            if detector.score_resolution == ScoreResolution.TIMESTEP:
                 val_scores = val_scores.reshape(-1, self.window).mean(axis=1)
             return CANDIStrategy(
-                cal.point_scores, cfg=self.candi, detector=executor,
+                cal.point_scores, cfg=self.candi, detector=detector,
                 val_inputs=cal.windows, val_scores=val_scores,
                 **{**kwargs, "lr": float(self.candi.lr)},
             )

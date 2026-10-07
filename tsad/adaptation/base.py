@@ -45,7 +45,7 @@ class TTAStrategy(abc.ABC):
         clean timesteps.
         """
 
-    def update(self, executor, x_batch: np.ndarray, scores: np.ndarray,
+    def update(self, detector, x_batch: np.ndarray, scores: np.ndarray,
                external_mask: np.ndarray = None) -> TTAUpdateResult:
         scores = np.asarray(scores, dtype=np.float32)
         total = scores.size
@@ -59,15 +59,15 @@ class TTAStrategy(abc.ABC):
             mask, threshold = self.select(scores)
 
         n_selected = int(np.sum(mask))
-        if (not getattr(executor, "is_adaptive", False)
-                or executor.model_obj is None or n_selected == 0):
+        if (not getattr(detector, "is_adaptive", False)
+                or detector.model_obj is None or n_selected == 0):
             return TTAUpdateResult(
                 threshold=threshold, selected_count=n_selected,
                 total_count=total, update_mask=mask,
             )
 
         t0 = time.perf_counter()
-        executor.update(x_batch, mask, optimizer=self.optimizer_for(executor))
+        detector.update(x_batch, mask, optimizer=self.optimizer_for(detector))
 
         elapsed = time.perf_counter() - t0
 
@@ -80,7 +80,7 @@ class TTAStrategy(abc.ABC):
         """One line about what this strategy did, printed at the end of a stream."""
         return None
 
-    def optimizer_for(self, executor):
+    def optimizer_for(self, detector):
         """One cached plain-SGD optimizer per detector, stepped once per batch.
 
         M2N2 adapts with `torch.optim.SGD(params, lr=ttlr)`
@@ -90,9 +90,9 @@ class TTAStrategy(abc.ABC):
         """
         import torch
 
-        name = executor.model_name
+        name = detector.model_name
         if name not in self._optimizers:
             self._optimizers[name] = torch.optim.SGD(
-                executor.model_obj.parameters(), lr=self.lr
+                detector.model_obj.parameters(), lr=self.lr
             )
         return self._optimizers[name]

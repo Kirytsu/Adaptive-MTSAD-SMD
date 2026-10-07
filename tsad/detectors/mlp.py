@@ -21,11 +21,9 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-import torch.optim as optim
-from torch.utils.data import DataLoader, TensorDataset
 
 from tsad.config import DEVICE, MLPParams, TrainConfig, TTAConfig
-from tsad.detectors.base import SCORE_BATCH, BaseExecutor, ScoreResolution, ScoreResult
+from tsad.detectors.base import Detector, ScoreResolution, ScoreResult
 
 
 class _Encoder(nn.Module):
@@ -64,12 +62,12 @@ class MLPModel(nn.Module):
         return self.decoder(self.encoder(x_flat))
 
 
-class MLPExecutor(BaseExecutor):
+class MLPDetector(Detector):
     """`score_protocol` picks whose evaluation convention this instance reports at:
 
-    - `"m2n2"` (default): `A = E.mean(dim=2)`, one score per timestep
-      (`reference/M2N2/Exp/MLP.py`) — the thesis grid's protocol, requiring
-      `stride_test == window` so the per-timestep expansion tiles the series exactly.
+    - `"m2n2"` (default): `A = E.mean(dim=2)`, one score per position of each window
+      (`reference/M2N2/Exp/MLP.py`) — the thesis grid's protocol; the alignment keeps the
+      last position of each window when the windows overlap.
     - `"candi"`: `score.mean(dim=(1, 2))`, one score per window
       (`reference/CANDI/models/mlp/modeling_mlp.py:52`, `get_anomaly_scores`) — CANDI's own
       protocol, valid at any stride because it is never expanded past the window it was
@@ -102,9 +100,8 @@ class MLPExecutor(BaseExecutor):
         `sana_in` before the model sees it and the output corrected by `sana_out`
         afterwards (`reference/CANDI/tta/candi/adapter_candi.py:299-306`).
         """
-        x = self.side_in(x)
-        out = self.retrend(self.model_obj(self.detrend(x).reshape(x.shape[0], -1)).reshape(x.shape))
-        return self.side_out(out)
+        flat_model = lambda z: self.model_obj(z.reshape(z.shape[0], -1)).reshape(z.shape)
+        return self.reconstruct_through(flat_model, x)
 
     @torch.no_grad()
     def representations(self, x_seq) -> np.ndarray:
@@ -126,36 +123,8 @@ class MLPExecutor(BaseExecutor):
     # ------------------------------------------------------------------
     # Training
     # ------------------------------------------------------------------
-    def fit(self, x_train_seq: np.ndarray):
-        N, W, D = x_train_seq.shape
-        self._window, self._n_feat = W, D
-        self.build_detrender(D)
-
-        epochs = self.train.epochs
-        batch_size = self.train.batch_size
-        optimizer = optim.AdamW(
-            self.model_obj.parameters(),
-            lr=self.train.lr,
-            weight_decay=self.train.weight_decay,
-        )
-
-        x = torch.from_numpy(x_train_seq.astype(np.float32))
-        loader = DataLoader(TensorDataset(x), batch_size=batch_size, shuffle=True)
-
-        for epoch in range(1, epochs + 1):
-            self.model_obj.train()
-            total = 0.0
-            for (b,) in loader:
-                b = b.to(DEVICE)
-                optimizer.zero_grad()
-                loss = F.mse_loss(self._reconstruct(b), b)
-                loss.backward()
-                optimizer.step()
-                total += loss.item()
-            if epoch == 1 or epoch % max(1, epochs // 5) == 0:
-                print(f"    [MLP] Epoch {epoch}/{epochs} | Loss: {total/len(loader):.6f}")
-
-        self.model_obj.eval()
+    def fit(self, x_train_seq: np.ndarray, x_val: np.ndarray = None):
+        self.fit_reconstruction(x_train_seq, "MLP", x_val=x_val)
 
     # ------------------------------------------------------------------
     # Inference
@@ -163,52 +132,24 @@ class MLPExecutor(BaseExecutor):
     @torch.no_grad()
     def score(self, x_seq: np.ndarray) -> ScoreResult:
         self.model_obj.eval()
-        x = torch.from_numpy(x_seq.astype(np.float32))
-        scores, dims = [], []
-        for i in range(0, len(x), SCORE_BATCH):
-            b = x[i:i + SCORE_BATCH].to(DEVICE)
+
+        def step(b):
             errors = (b - self._reconstruct(b)) ** 2
-            if self._score_protocol == "candi":
-                scores.append(errors.mean(dim=(1, 2)).cpu().numpy())   # (B,)
-            else:
-                scores.append(errors.mean(dim=2).cpu().numpy())        # (B, W)
-            dims.append(errors.mean(dim=1).cpu().numpy())              # (B, D)
-        return ScoreResult(np.concatenate(scores), np.concatenate(dims))
+            score = (errors.mean(dim=(1, 2)) if self._score_protocol == "candi"
+                      else errors.mean(dim=2))                         # (B,) or (B, W)
+            return score.cpu().numpy(), errors.mean(dim=1).cpu().numpy()  # dims: (B, D)
+
+        scores, dims = self.batched(x_seq, step)
+        return ScoreResult(scores, dims)
 
     @torch.no_grad()
     def point_scores(self, x_seq: np.ndarray) -> np.ndarray:
         self.model_obj.eval()
-        x = torch.from_numpy(x_seq.astype(np.float32))
         errors = self._window_errors if self._score_protocol == "candi" else self._point_errors
-        return np.concatenate([
-            errors(x[i:i + SCORE_BATCH].to(DEVICE)).cpu().numpy()
-            for i in range(0, len(x), SCORE_BATCH)
-        ])
+        return self.batched(x_seq, lambda b: errors(b).cpu().numpy())
 
     # ------------------------------------------------------------------
     # TTA update — `reference/M2N2/Exp/MLP.py:212-217`
     # ------------------------------------------------------------------
     def update(self, x_batch: np.ndarray, mask: np.ndarray, optimizer=None) -> None:
-        mask_np = np.asarray(mask, dtype=bool)
-        if not mask_np.any():
-            return
-        if optimizer is None:
-            raise ValueError(
-                "update() requires an optimizer; the TTA strategy owns it "
-                "(see tsad/adaptation/base.py)."
-            )
-
-        # Stays in eval mode: the reference never switches to train() inside its online
-        # loop. This model has no dropout either way.
-        self.model_obj.eval()
-        x = torch.from_numpy(x_batch.astype(np.float32)).to(DEVICE)
-        A = self._point_errors(x)
-
-        mask_t = torch.from_numpy(mask_np).to(DEVICE)
-        mask_2d = (mask_t.unsqueeze(1).expand_as(A) if mask_t.ndim == 1
-                   else mask_t.reshape_as(A)).float()
-
-        optimizer.zero_grad()
-        loss = (A * mask_2d).mean()
-        loss.backward()
-        optimizer.step()
+        self.masked_tta_update(x_batch, mask, optimizer, self._point_errors)

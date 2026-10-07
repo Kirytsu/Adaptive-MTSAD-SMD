@@ -1,8 +1,9 @@
 """The metric functions, each one a plain function of labels, predictions and scores.
 
 Everything here is point-level: the caller has already expanded window decisions to
-timesteps (`tsad.data.window.expand_windows`), so a segment is a run of timesteps and a
-delay is a number of timesteps.
+timesteps (`tsad.data.window.expand_windows`) or scored each window on its last row
+(`PointAlignment.rows`), so a segment is a run of scored rows and a delay is a number of
+rows.
 """
 import numpy as np
 from sklearn.metrics import auc, precision_recall_curve, precision_recall_fscore_support, roc_auc_score

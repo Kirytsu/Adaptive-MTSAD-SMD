@@ -50,7 +50,10 @@ class DataConfig:
 class PreprocessConfig:
     window: int = 10            # CANDI's SMD window; M2N2's 12 is a default never run on SMD
     stride_train: int = 1       # overlap gives the model more windows to fit
-    stride_test: int = 10       # = window: test windows tile the series, one vote per timestep
+    # Test windows overlap and each is scored on its last row (OmniAnomaly's protocol), so
+    # every row from the `window`-th on has one score. `stride_test = window` tiles the
+    # series instead, one score per timestep (M2N2's protocol).
+    stride_test: int = 1
     stride_val: int = 1         # calibration windows at every timestep: an extreme-value fit needs a large batch
     scaler: Literal["standard", "minmax", "identity"] = "standard"
     # Chronological tail of the training file held out from model fitting. Threshold
@@ -61,8 +64,15 @@ class PreprocessConfig:
 
 @dataclass(frozen=True)
 class TrainConfig:
-    batch_size: int = 64        # M2N2 protocol
-    epochs: int = 10
+    batch_size: int = 256       # CANDI's; M2N2's yaml default is 64 (`cfgs/train_defaults.yaml:7`)
+    epochs: int = 30            # CANDI's; M2N2's yaml default is 10; the cap when early stopping is on
+    # Early stopping on the calibration tail's reconstruction loss: stop after `patience`
+    # epochs in a row that fail to improve the best loss by `min_delta`, and keep the best
+    # epoch's weights. Both are TSB-AD's M2N2 values (`reference/CANDI/TSB-AD/TSB_AD/models/
+    # M2N2.py:152`, `utils/torch_utility.py:9`). None runs every epoch and keeps the last one,
+    # as the reference protocols do.
+    patience: int | None = 5
+    min_delta: float = 1e-4
     lr: float = 1e-3
     weight_decay: float = 0.0   # M2N2 sets L2_reg: 0
     seed: int = 2023            # the first of 2023/2024/2025
@@ -74,11 +84,17 @@ class TTAConfig:
     # The one "TTA off" switch: whether the run path gets a per-method subdirectory and
     # the manager dispatches `update()`. False disables adaptation; `method` stays as is.
     enabled: bool = False
-    batch_size: int = 1         # M2N2 adapts once per incoming batch of one
-    # M2N2's test-time learning rate, its untuned default (`cfgs/test_defaults.yaml:21`).
-    # CANDI's is its own (`CandiConfig.lr`): the two methods' untuned settings differ, so
-    # they cannot share one value.
-    lr: float = 1e-3
+    # M2N2's stream batch: it adapts once per incoming batch of one. CANDI's is
+    # `CandiConfig.batch_size`.
+    batch_size: int = 1
+    # M2N2's test-time learning rate. Test time uses plain SGD, which moves a weight by
+    # lr x gradient, where training's Adam moves it by about lr, so SGD needs a larger value
+    # than `TrainConfig.lr`. 0.01 is inside M2N2's cross-dataset range and equals CANDI's
+    # own (`CandiConfig.lr`, a separate field: the two methods do not share one value).
+    # M2N2's yaml default is 1e-3 (`cfgs/test_defaults.yaml:21`) and its SMD scripts use
+    # 0.1 on 1-4 and 0.05 on 2-1. Provisional, with `gamma` and `CandiConfig`: decided
+    # again once the last-row score exists.
+    lr: float = 0.01
     # M2N2's test-time normalization. Switchable independently of `enabled`, because the
     # ablation that motivates it is the 2x2 of detrend against adaptation.
     # On for the thesis grid: M2N2 Table 3 shows adaptation without it collapses.
@@ -97,8 +113,11 @@ class CandiConfig:
     use_sana: bool = True         # side-networks; off = adapt the detector itself
     use_hard: bool = True
     use_moderate: bool = True
-    # The thesis grid uses CANDI's fixed, untuned setting (TSB-AD HP_list.py:122) and the
-    # paper's alpha = 5; SGD, momentum 0.9, Nesterov (`config.py:92-95`).
+    # CANDI's stream batch (`reference/CANDI/config.py:70`, `_C.TEST.BATCH_SIZE`), where
+    # M2N2's is `TTAConfig.batch_size`.
+    batch_size: int = 256
+    # lr, steps, gating_init: TSB-AD's tuned entry for CANDI (`reference/CANDI/TSB-AD/TSB_AD/HP_list.py:122`);
+    # anomaly_ratio 5 is the paper's alpha. SGD, momentum 0.9, Nesterov (`reference/CANDI/config.py:91-95`).
     lr: float = 0.01
     min_samples: int = 16         # buffer before an update runs
     steps: int = 5                # optimizer steps per update
@@ -127,13 +146,13 @@ class ThresholdConfig:
     # `min_extrema` negation (`reference/OmniAnomaly/omni_anomaly/spot.py:186`).
     pot_init_quantile: float = 0.98
     # DSPOT drift depth d: the threshold is fitted on X_i - mean(last d values).
-    # Siffer et al. evaluate d in {10, 50, 450}.
+    # Siffer et al. use d = 450, 10 and 50 in three separate runs; they give no default.
     dspot_depth: int = 10
     # NDT: historical window h and pruning percentage p (Hundman et al. arXiv:1802.04431).
     # The span fields below count scores in the stream NDT is fed, and these defaults are
-    # telemanom's, in timesteps. That is one score per timestep for a "timestep"-resolution
-    # detector (MLP, USAD, LSTM-AE, AE-GRU) but one per `stride_test` timesteps for a
-    # "window"-resolution one (PCA, Isolation Forest), which the values do not yet account for.
+    # telemanom's, in timesteps. At `stride_test` 1 that is one score per row for every
+    # detector; with tiled windows a "window"-resolution detector (PCA, Isolation Forest)
+    # gives one score per `stride_test` timesteps, which the values do not account for.
     ndt_window: int = 2100
     ndt_pruning: float = 0.13
     # EWMA span for NDT's error smoothing: telemanom's
@@ -158,21 +177,21 @@ class ModelParams:
 @dataclass(frozen=True)
 class MLPParams(ModelParams):
     latent_dim: int = 128
-    # "m2n2": one score per timestep; "candi": one per window (see `MLPExecutor`).
+    # "m2n2": one score per timestep; "candi": one per window (see `MLPDetector`).
     score_protocol: Literal["m2n2", "candi"] = "m2n2"
 
 
 @dataclass(frozen=True)
 class LSTMAEParams(ModelParams):
     hidden: int = 128
-    n_layers: int = 3
+    n_layers: int = 1
     dropout: float = 0.1
 
 
 @dataclass(frozen=True)
 class GRUAEParams(ModelParams):
     hidden: int = 128
-    n_layers: int = 3
+    n_layers: int = 1
     dropout: float = 0.1
 
 
@@ -185,9 +204,9 @@ class USADParams(ModelParams):
 
 @dataclass(frozen=True)
 class IsolationForestParams(ModelParams):
-    # TSB-AD's own tuned settings, not sklearn's raw defaults: `Optimal_Multi_algo_HP_dict`,
-    # `reference/CANDI/TSB-AD/TSB_AD/HP_list.py:97,99`, the values its benchmark runner
-    # actually scores with (`benchmark_exp/Run_Detector_M.py:12,51`).
+    # n_estimators, max_features: TSB-AD's tuned entry for IForest (`reference/CANDI/TSB-AD/TSB_AD/HP_list.py:97`,
+    # scored with in `benchmark_exp/Run_Detector_M.py:12,51`). max_samples is the
+    # original paper's default, 256 (the cap of sklearn's "auto").
     n_estimators: int = 25
     max_samples: int = 256
     max_features: float = 0.8
@@ -195,14 +214,7 @@ class IsolationForestParams(ModelParams):
 
 @dataclass(frozen=True)
 class PCAParams(ModelParams):
-    n_components: float = 0.25    # TSB-AD's tuned value (`HP_list.py:99`), as above
-    # Alves et al.'s floor scores the unwindowed raw series (registry key "pca_floor").
-    windowless: bool = False
-
-
-@dataclass(frozen=True)
-class MeanFloorParams(ModelParams):
-    """Alves et al.'s arithmetic-mean floor fits one statistic and has nothing to tune."""
+    n_components: float = 0.25    # TSB-AD's `Optimal_Multi_algo_HP_dict` entry (`HP_list.py:99`)
 
 
 @dataclass(frozen=True)
@@ -223,8 +235,3 @@ class ExperimentConfig:
     threshold: ThresholdConfig = field(default_factory=ThresholdConfig)
     scenarios: list = field(default_factory=lambda: ["s1"])
     models: dict = field(default_factory=dict)  # name -> ModelConfig
-
-    def to_dict(self) -> dict:
-        """Flat-ish dict for serialising the config alongside metrics.csv."""
-        from dataclasses import asdict
-        return asdict(self)

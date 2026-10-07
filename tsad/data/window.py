@@ -14,13 +14,8 @@ def sliding_windows(data: np.ndarray, window: int, stride: int) -> np.ndarray:
     return view.copy()
 
 
-def align_window_labels(
-    labels: np.ndarray,
-    window: int,
-    stride: int,
-    policy: str = "last_point",
-) -> np.ndarray:
-    """Align point labels to window-level labels using an explicit policy."""
+def align_window_labels(labels: np.ndarray, window: int, stride: int) -> np.ndarray:
+    """A window is anomalous when any timestep under it is."""
     labels = np.asarray(labels, dtype=np.int32)
     if len(labels) < window:
         return np.array([labels[-1]], dtype=np.int32)
@@ -28,20 +23,7 @@ def align_window_labels(
     aligned = []
     for start in range(0, len(labels) - window + 1, stride):
         end = start + window
-        window_labels = labels[start:end]
-        if policy == "any":
-            aligned.append(int(np.any(window_labels > 0)))
-        elif policy == "last_point":
-            aligned.append(int(window_labels[-1]))
-        elif policy == "vector":
-            # Return the full vector of labels for this window (M2N2 Mode)
-            aligned.append(window_labels)
-        else:
-            raise ValueError(f"Unsupported label policy: {policy}")
-    
-    # RESEARCH-GRADE: Handle tail padding with -1 if requested (Implicit in return)
-    if policy == "vector":
-        return np.asarray(aligned, dtype=np.int32) # Shape: (N_windows, W)
+        aligned.append(int(np.any(labels[start:end] > 0)))
     return np.asarray(aligned, dtype=np.int32)
 
 

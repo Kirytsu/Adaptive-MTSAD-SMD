@@ -9,8 +9,8 @@ Use:
     python run.py --preset baseline --scenario s1,s3 --machine 3-4
 """
 from tsad.config import (
-    ExperimentConfig, GRUAEParams, IsolationForestParams, LSTMAEParams, MeanFloorParams,
-    MLPParams, ModelConfig, PCAParams, USADParams,
+    ExperimentConfig, GRUAEParams, IsolationForestParams, LSTMAEParams, MLPParams, ModelConfig,
+    PCAParams, USADParams,
 )
 
 # Every other value is the dataclass default in `tsad/config.py`, which is the thesis grid;
@@ -26,8 +26,5 @@ cfg = ExperimentConfig(
         "usad":             ModelConfig(params=USADParams()),
         "isolation_forest": ModelConfig(params=IsolationForestParams()),
         "pca":              ModelConfig(params=PCAParams()),
-        # Alves et al.'s model-free floors — S1 only (`upstream-reference-implementations.md`).
-        "mean_floor":       ModelConfig(params=MeanFloorParams()),
-        "pca_floor":        ModelConfig(params=PCAParams(n_components=0.5, windowless=True)),
     },
 )

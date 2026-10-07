@@ -30,7 +30,7 @@ class ScoreProcessor:
     def orient(self, train: np.ndarray, test: np.ndarray, direction: str):
         """Put scores on the convention `higher = more anomalous`.
 
-        The detector declares its direction (see `BaseExecutor.score_direction`). Earlier
+        The detector declares its direction (see `Detector.score_direction`). Earlier
         versions inferred it by comparing quantiles of the two splits, which could invert a
         detector's polarity on a heavy-tailed training distribution. The scores arrive
         already capped (`cap_scores`).

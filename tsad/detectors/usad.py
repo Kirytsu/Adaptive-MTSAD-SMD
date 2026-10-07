@@ -27,8 +27,6 @@ Reference:
   reference/M2N2/Exp/USAD.py  (recon_error_criterion, _process_batch). M2N2 ships
   no online loop for USAD; the update below applies its MLP loop to this model.
 """
-import time
-
 import numpy as np
 import torch
 import torch.nn as nn
@@ -37,7 +35,7 @@ import torch.optim as optim
 from torch.utils.data import DataLoader, TensorDataset
 
 from tsad.config import DEVICE, TrainConfig, TTAConfig, USADParams
-from tsad.detectors.base import SCORE_BATCH, BaseExecutor, ScoreResolution, ScoreResult
+from tsad.detectors.base import Detector, ScoreResolution, ScoreResult
 
 
 # ---------------------------------------------------------------------------
@@ -89,9 +87,9 @@ class USADModel(nn.Module):
 
 
 # ---------------------------------------------------------------------------
-# Executor
+# Detector
 # ---------------------------------------------------------------------------
-class USADExecutor(BaseExecutor):
+class USADDetector(Detector):
     score_resolution = ScoreResolution.TIMESTEP
 
     def __init__(self, model_name: str, n_feat: int, window: int, params: USADParams,
@@ -155,13 +153,15 @@ class USADExecutor(BaseExecutor):
         x = np.asarray(x_batch, dtype=np.float32)
         return self._error_flat(torch.from_numpy(x.reshape(len(x), -1)).to(DEVICE)).mean()
 
-    def compute_score(self, x_flat: torch.Tensor) -> np.ndarray:
-        """Window-level score (B,): mean over W*D."""
-        return self._error_flat(x_flat).mean(dim=1).detach().cpu().numpy()
-
     def compute_point_score(self, x_flat: torch.Tensor, W: int, D: int) -> torch.Tensor:
         """Point-level score (B, W): mean error per timestep."""
         return self._error_flat(x_flat).reshape(-1, W, D).mean(dim=2)  # (B, W)
+
+    def _point_errors(self, x: torch.Tensor) -> torch.Tensor:
+        """Same quantity as `compute_point_score`, from the unflattened (B, W, D) batch
+        every other detector's `masked_tta_update`/`batched` call passes in."""
+        B, W, D = x.shape
+        return self.compute_point_score(x.reshape(B, -1), W, D)
 
     def compute_dim_score(self, x_flat: torch.Tensor, W: int, D: int) -> np.ndarray:
         """Per-feature score (B, D): mean error per feature across time."""
@@ -170,7 +170,11 @@ class USADExecutor(BaseExecutor):
     # ------------------------------------------------------------------
     # Training (M2N2 adversarial protocol)
     # ------------------------------------------------------------------
-    def fit(self, x_train_seq: np.ndarray):
+    def fit(self, x_train_seq: np.ndarray, x_val: np.ndarray = None):
+        """Adversarial training for every epoch. `x_val` is ignored: no loss on the
+        calibration tail is a usable early-stopping monitor here, because the adversarial
+        game moves all of them (MSE(x, W1), MSE(x, W3) and the deployed score all peak or
+        saturate within a few epochs and never settle), so the last epoch is kept."""
         N, W, D = x_train_seq.shape
         self._window = W
         self._n_feat = D
@@ -225,21 +229,20 @@ class USADExecutor(BaseExecutor):
     def score(self, x_seq: np.ndarray) -> ScoreResult:
         self.model_obj.eval()
         N, W, D = x_seq.shape
-        x_flat = torch.from_numpy(x_seq.reshape(N, -1).astype(np.float32))
-        scores, dims = [], []
-        for i in range(0, N, SCORE_BATCH):
-            b = x_flat[i:i + SCORE_BATCH].to(DEVICE)
-            scores.append(self.compute_point_score(b, W, D).cpu().numpy())
-            dims.append(self.compute_dim_score(b, W, D))
-        return ScoreResult(np.concatenate(scores), np.concatenate(dims))
+
+        def step(b):
+            return self.compute_point_score(b, W, D).cpu().numpy(), self.compute_dim_score(b, W, D)
+
+        scores, dims = self.batched(x_seq.reshape(N, -1), step)
+        return ScoreResult(scores, dims)
 
     @torch.no_grad()
     def point_scores(self, x_seq: np.ndarray) -> np.ndarray:
         """One score per timestep, `A = E.mean(dim=2)` in the reference."""
         self.model_obj.eval()
         N, W, D = x_seq.shape
-        x_flat = torch.from_numpy(x_seq.reshape(N, -1).astype(np.float32)).to(DEVICE)
-        return self.compute_point_score(x_flat, W, D).cpu().numpy()
+        return self.batched(x_seq.reshape(N, -1),
+                             lambda b: self.compute_point_score(b, W, D).cpu().numpy())
 
     # ------------------------------------------------------------------
     # TTA Update — M2N2 protocol, applied to USAD
@@ -251,42 +254,4 @@ class USADExecutor(BaseExecutor):
     #   loss   = (A * mask).mean()       # mean over all B*W points, masked ones as 0
     # ------------------------------------------------------------------
     def update(self, x_batch: np.ndarray, mask: np.ndarray, optimizer=None) -> None:
-        mask_np = np.asarray(mask, dtype=bool)
-        if not mask_np.any():
-            return
-
-        if optimizer is None:
-            raise ValueError(
-                "update() requires an optimizer; the TTA strategy owns it "
-                "(see tsad/adaptation/base.py)."
-            )
-
-        # Eval mode is this project's choice, not the reference's. M2N2's online loop
-        # (`reference/M2N2/Exp/MLP.py:173-217`) never calls eval() or train(), so its
-        # model adapts in PyTorch's default train mode; its MLP has no dropout or batch
-        # norm, so there the mode changes nothing. Here it keeps dropout from perturbing
-        # the adaptation step.
-        self.model_obj.eval()
-        N, W, D = x_batch.shape
-        x_flat = torch.from_numpy(x_batch.reshape(N, -1).astype(np.float32)).to(DEVICE)
-
-        # Point-level anomaly scores (B, W)
-        A = self.compute_point_score(x_flat, W, D)
-
-        # Broadcast window mask (B,) → (B, W)
-        mask_t = torch.from_numpy(mask_np).to(DEVICE)
-        if mask_t.ndim == 1:
-            mask_2d = mask_t.unsqueeze(1).expand_as(A).float()
-        else:
-            mask_2d = mask_t.float().reshape_as(A)
-
-        # `(A * mask).mean()` — over every timestep in the batch, not only the selected
-        # ones (`reference/M2N2/Exp/MLP.py:215`). Dividing by the selection instead makes
-        # the step size independent of how much of the batch was usable, which is a
-        # different learning rate schedule from the one the method specifies.
-        optimizer.zero_grad()
-        loss = (A * mask_2d).mean()
-        loss.backward()
-        optimizer.step()
-
-        self.model_obj.eval()
+        self.masked_tta_update(x_batch, mask, optimizer, self._point_errors)

@@ -16,13 +16,14 @@ class Preprocessor:
       `TRAIN_RATIO = 0.8`). Models fit on the first portion; threshold policies
       calibrate on the tail, which is windowed at every timestep so the calibration
       batch is large enough to fit a tail to.
-    - Test windows tile the series (stride_test = window), so every reported number is
-      per timestep and no timestep is counted twice. Training windows may overlap
-      (stride_train is set separately).
+    - Test windows overlap (stride_test = 1) and each is scored on its last row, so every
+      row from the `window`-th on has one score and one label (OmniAnomaly's protocol).
+      With stride_test = window the windows tile the series and every timestep is scored
+      (M2N2's). Training windows are set separately (stride_train).
     - Scaler is fit on the fit portion ONLY, then applied to validation and test —
       the same order CANDI uses (`build.py:71-73`).
     - Window labels use the 'any' policy: a window is anomalous if any timestep in it is.
-      Evaluation is per timestep, on y_test_point.
+      Evaluation is per scored row, on y_test_point.
     - y_test_raw (point-level labels) preserved for reference.
     """
 
@@ -84,16 +85,24 @@ class Preprocessor:
         # 4. Labels at both levels. A window is anomalous when any timestep under it is,
         # which is what a per-window decision claims; the point labels are what results are
         # reported against, covering the span the windows tile and nothing else.
-        y_test = align_window_labels(labels_raw, window, stride, policy="any")
-        covered = len(x_test_seq) * window if stride == window else 0
-        y_test_point = labels_raw[:covered]
+        y_test = align_window_labels(labels_raw, window, stride)
+        tiled = stride == window
+        if tiled:
+            covered = len(x_test_seq) * window
+            y_test_point = labels_raw[:covered]
+        else:
+            y_test_point = labels_raw[window - 1::stride]
 
         # Sanity checks
         assert len(x_test_seq) == len(y_test), (
             f"[BUG] x_test_seq windows={len(x_test_seq)} != y_test labels={len(y_test)}. "
             f"T_test={len(test_raw)}, W={window}, S={stride}"
         )
-        if stride == window:
+        assert len(y_test_point) == (len(x_test_seq) * window if tiled else len(x_test_seq)), (
+            f"[BUG] {len(y_test_point)} point labels for {len(x_test_seq)} test windows "
+            f"with window={window}, stride={stride}"
+        )
+        if tiled:
             uncovered = len(labels_raw) - covered
             assert 0 <= uncovered < window, (
                 f"[BUG] windows do not tile the test series: covered {covered} of "
@@ -103,8 +112,8 @@ class Preprocessor:
                 print(f"  [PRE] Tail of {uncovered} timesteps is shorter than one window "
                       f"and is not evaluated.")
         else:
-            print(f"  [PRE] stride_test={stride} != window={window}: windows overlap, so "
-                  f"results cannot be reported per timestep.")
+            print(f"  [PRE] stride_test={stride} != window={window}: each window is scored "
+                  f"on its last row, and the first {window - 1} rows have no score.")
 
         n_anomaly_windows = int(np.sum(y_test == 1))
         print(
@@ -138,16 +147,8 @@ class Preprocessor:
             "x_train_seq_minmax": x_train_seq_minmax,  # (N_train, W, D) — USAD only
             "x_val_seq_minmax": x_val_seq_minmax,      # (N_val, W, D)
             "x_test_seq_minmax": x_test_seq_minmax,    # (N_test, W, D)
-            # Unwindowed, per-timestep scaled series — Alves's model-free floors read
-            # this directly (`upstream-reference-implementations.md`: PyOD PCA "at
-            # cumulative explained variance tau = 0.5 with no windowing at all"). Same
-            # rows as `y_test_raw`, so a floor never needs the window/stride tiling any
-            # other view does.
-            "x_train_raw": train_scaled,    # (T_fit, D)
-            "x_val_raw": val_scaled,        # (T_val, D)
-            "x_test_raw": test_scaled,      # (T_test, D)
             "y_test": y_test,              # (N_test,) window-level labels
-            "y_test_point": y_test_point,  # (N_test * W,) labels of the tiled span
+            "y_test_point": y_test_point,  # one label per scored row: the tiled span, or each window's last row
             "y_test_raw": labels_raw,      # (T_test,) raw point-level labels
             "meta": {
                 "window": window,

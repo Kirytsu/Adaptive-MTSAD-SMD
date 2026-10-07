@@ -95,6 +95,11 @@ class CANDIStrategy(TTAStrategy):
         self.steps = cfg.steps
         self.level = cfg.chi2_level
 
+        # Side-networks first, reference sets second, as the reference does
+        # (`adapter_candi.py:109-125`): the validation representations are taken through
+        # the freshly attached `sana_in`, the same space the test windows are measured in.
+        if cfg.use_sana:
+            detector.attach_side_networks(SANA, gating_init=cfg.gating_init)
         self.references = ReferenceSets.build(
             val_scores, detector.representations(val_inputs), cfg.anomaly_ratio
         )
@@ -103,27 +108,30 @@ class CANDIStrategy(TTAStrategy):
         self._buffers: dict[str, list[np.ndarray]] = {"hard": [], "moderate": []}
         self.admitted = {"hard": 0, "moderate": 0}
 
-        if cfg.use_sana:
-            detector.attach_side_networks(SANA, gating_init=cfg.gating_init)
-
     # -- curation -------------------------------------------------------
-    def curate(self, x_batch, scores) -> tuple[np.ndarray, np.ndarray]:
-        """(hard mask, moderate mask) for one batch of windows."""
+    def curate(self, x_batch, scores, normal=None) -> tuple[np.ndarray, np.ndarray]:
+        """(hard mask, moderate mask) for one batch of windows.
+
+        The score side of each test is "above the threshold" for hard and "below it" for
+        moderate (`adapter_candi.py:195`, `:216`). `normal`, one flag per window, replaces
+        both with an outside decision (S4-gate: the streaming threshold's own call): a
+        normal window is a moderate candidate, any other a hard one.
+        """
         scores = np.asarray(scores, dtype=np.float64).ravel()
+        low = scores < self.threshold if normal is None else np.asarray(normal, dtype=bool)
+        high = scores > self.threshold if normal is None else ~low
         if not self.cfg.use_fpm:
             # Without mining, CANDI degenerates to "everything below the threshold",
             # which is the arm its own ablation compares against.
-            return np.zeros(len(scores), dtype=bool), scores < self.threshold
+            return np.zeros(len(scores), dtype=bool), low
 
         representations = self._detector_representations(x_batch)
         hard = np.zeros(len(scores), dtype=bool)
         moderate = np.zeros(len(scores), dtype=bool)
         if self.cfg.use_hard:
-            hard = self.references.admits(representations, "hard", self.level) & (
-                scores > self.threshold)
+            hard = self.references.admits(representations, "hard", self.level) & high
         if self.cfg.use_moderate:
-            moderate = self.references.admits(representations, "moderate", self.level) & (
-                scores < self.threshold)
+            moderate = self.references.admits(representations, "moderate", self.level) & low
         return hard, moderate
 
     def select(self, scores: np.ndarray):
@@ -135,14 +143,19 @@ class CANDIStrategy(TTAStrategy):
         return sum(len(chunk) for chunk in self._buffers[which])
 
     # -- the loop -------------------------------------------------------
-    def update(self, executor, x_batch, scores, external_mask=None) -> TTAUpdateResult:
+    def update(self, detector, x_batch, scores, external_mask=None) -> TTAUpdateResult:
         import time
 
-        self._detector = executor
+        self._detector = detector
         scores = np.asarray(scores, dtype=np.float32)
         window_scores = scores.mean(axis=1) if scores.ndim == 2 else scores
 
-        hard, moderate = self.curate(x_batch, window_scores)
+        normal = None
+        if external_mask is not None:
+            # Per-timestep decisions to per-window: a window is normal only if every step is.
+            normal = np.asarray(external_mask, dtype=bool)
+            normal = normal.all(axis=1) if normal.ndim == 2 else normal
+        hard, moderate = self.curate(x_batch, window_scores, normal)
         self._last_masks = (hard, moderate)
         mask = hard | moderate
         selected = int(mask.sum())
@@ -154,7 +167,7 @@ class CANDIStrategy(TTAStrategy):
                 self.admitted[which] += int(selection.sum())
             if self.buffered(which) >= self.min_samples:
                 t0 = time.perf_counter()
-                self._run_steps(executor, np.concatenate(self._buffers[which], axis=0))
+                self._run_steps(detector, np.concatenate(self._buffers[which], axis=0))
                 elapsed += time.perf_counter() - t0
                 self._buffers[which] = []
 
@@ -168,14 +181,20 @@ class CANDIStrategy(TTAStrategy):
         return (f"curated {self.admitted['hard']} hard + {self.admitted['moderate']} "
                 f"moderate windows (tau={self.threshold:.6f})")
 
-    def _run_steps(self, executor, batch: np.ndarray) -> None:
-        optimizer = self.optimizer_for(executor)
-        for _ in range(self.steps):
-            optimizer.zero_grad()
-            executor.adaptation_loss(batch).backward()
-            optimizer.step()
+    def _run_steps(self, detector, batch: np.ndarray) -> None:
+        """`cudnn.flags(enabled=False)` works around the same CUDA LSTM/GRU-in-eval-mode
+        restriction `Detector.masked_tta_update` disables it for: the backbone is frozen
+        (`eval()`) while SANA learns, and cudnn refuses to backward through an RNN held in
+        eval mode. Forces the generic autograd path for this call only; changes nothing for
+        non-recurrent detectors or the computed gradient."""
+        optimizer = self.optimizer_for(detector)
+        with torch.backends.cudnn.flags(enabled=False):
+            for _ in range(self.steps):
+                optimizer.zero_grad()
+                detector.adaptation_loss(batch).backward()
+                optimizer.step()
 
-    def optimizer_for(self, executor):
+    def optimizer_for(self, detector):
         """SGD with momentum and Nesterov, over whatever is still trainable.
 
         `reference/CANDI/config.py`: momentum 0.9, Nesterov — both applied below. The
@@ -190,9 +209,9 @@ class CANDIStrategy(TTAStrategy):
         (`scripts/SMD_*/*.sh`, values 0.001-0.1). With SANA attached, "whatever is still
         trainable" is the two side-networks.
         """
-        name = executor.model_name
+        name = detector.model_name
         if name not in self._optimizers:
-            params = [p for p in executor.trainable_parameters() if p.requires_grad]
+            params = [p for p in detector.trainable_parameters() if p.requires_grad]
             self._optimizers[name] = torch.optim.SGD(
                 params, lr=self.lr, momentum=0.9, nesterov=True,
             )

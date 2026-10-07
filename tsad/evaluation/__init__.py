@@ -6,7 +6,7 @@
     postprocessing.py  the one cap for non-finite scores, orientation and optional
                        normalisation of raw scores
 """
-from .alignment import PointAlignment, flatten_dims, flatten_scores
+from .alignment import PointAlignment, flatten_dims
 from .evaluator import Evaluator
 from .metrics import (
     classification_metrics,
@@ -21,6 +21,6 @@ from .metrics import (
 from .postprocessing import ScoreProcessor, cap_scores
 
 __all__ = [
-    "Evaluator", "PointAlignment", "flatten_dims", "flatten_scores", "ScoreProcessor", "cap_scores", "classification_metrics", "confusion_counts",
+    "Evaluator", "PointAlignment", "flatten_dims","ScoreProcessor", "cap_scores", "classification_metrics", "confusion_counts",
     "confusion_masks", "debug_metrics", "event_metrics", "point_adjustment", "ranking_metrics", "separation",
 ]
