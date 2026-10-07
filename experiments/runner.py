@@ -18,17 +18,15 @@ import pandas as pd
 from tsad.adaptation import TTACalibration, TTAManager
 from tsad.config import ExperimentConfig
 from tsad.data import Preprocessor, load_asd_machine, load_smd_machine
-from tsad.detectors.base import ScoreResolution
-from tsad.evaluation import Evaluator, PointAlignment, ScoreProcessor, flatten_scores
+from tsad.evaluation import Evaluator, PointAlignment, ScoreProcessor
 from tsad.thresholds import build_policy
-from tsad.thresholds.base import quantile_name, quantile_threshold
 from tsad.utils import Logger
 
 from experiments.cells.result import CellResult, Scenario
 from experiments.cells.s1_offline import run_s1_offline
 from experiments.cells.streaming import run_streaming
 from experiments.artifacts import ArtifactWriter
-from experiments.fitting import build_executors, fit_executors, score_executors
+from experiments.fitting import build_detectors, fit_detectors, score_detectors
 from experiments.policies import streaming_policies
 from experiments.results import ResultCollector
 from experiments.run_folder import RunFolder
@@ -45,7 +43,9 @@ class ExperimentPipeline:
         self.artifacts: ArtifactWriter | None = None
         # The data views per split (`x_train_seq`, `y_test`, ...) plus `meta`.
         self.views: dict | None = None
-        self.executors: list = []
+        self.detectors: list = []
+        # Per model name: the labels of its resolution and how its scores line up with them.
+        self.alignments: dict[str, PointAlignment] = {}
         # Per-model train/val/test scores, keyed by model name: a detector returns what it
         # computed (`score()` -> `ScoreResult`) and never carries a run's scores as one of
         # its own mutable fields.
@@ -60,6 +60,14 @@ class ExperimentPipeline:
         # the time to score the test windows offline (S1's inference time).
         self.train_s: dict = {}
         self.infer_ms: dict = {}
+
+    @property
+    def stream_batch(self) -> int:
+        """Windows per stream batch: the active method's own value (`tta.method`, whether or
+        not adaptation is enabled, because the batch also sets the detrender's update clock
+        and the streaming threshold's steps)."""
+        cfg = self.cfg
+        return cfg.candi.batch_size if cfg.tta.method == "candi" else cfg.tta.batch_size
 
     def run(self, model_names: list, scenarios: list) -> pd.DataFrame:
         # Seeded per experiment, not once per process: `run.py` runs many experiments in
@@ -90,13 +98,20 @@ class ExperimentPipeline:
             self.views = self.preprocessor.process(raw_data)
 
             print(f"[3/5] Fitting models: {model_names}...")
-            executors = build_executors(self.cfg, model_names, self.views["meta"])
-            self.train_s = fit_executors(executors, self.views)
-            self.executors = executors
+            detectors = build_detectors(self.cfg, model_names, self.views["meta"])
+            self.train_s = fit_detectors(detectors, self.views)
+            self.detectors = detectors
+            meta = self.views["meta"]
+            self.alignments = {
+                e.model_name: PointAlignment.for_resolution(
+                    e.score_resolution, meta["window"], meta["stride"],
+                    y_point=self.views["y_test_point"], y_window=self.views["y_test"])
+                for e in detectors
+            }
 
             print("[4/5] Scoring train/test windows...")
-            self.scores, self.infer_ms, self.calibration = score_executors(
-                executors, self.views, self.cfg)
+            self.scores, self.infer_ms, self.calibration = score_detectors(
+                detectors, self.views, self.cfg, self.alignments)
             # No-op when `tta.enabled` is False; it still exists so cells dispatch uniformly.
             self.tta_manager = TTAManager(
                 self.cfg.tta, self.cfg.candi, self.views["meta"]["window"],
@@ -105,7 +120,7 @@ class ExperimentPipeline:
 
             print(f"[5/5] Running scenarios: {scenarios}...")
             for scenario_name in scenarios:
-                results = self._run_scenario(scenario_name, executors)
+                results = self._run_scenario(scenario_name, detectors)
                 self._evaluate_results(results, self.cfg.threshold.static)
 
             print("Finalizing & saving results...")
@@ -124,92 +139,70 @@ class ExperimentPipeline:
         return load_asd_machine(self.machine)
 
     @staticmethod
-    def _adaptive_only(executors):
-        adaptive = [e for e in executors if getattr(e, "is_adaptive", False)]
-        skipped = [e.model_name for e in executors if not getattr(e, "is_adaptive", False)]
+    def _adaptive_only(detectors):
+        adaptive = [e for e in detectors if getattr(e, "is_adaptive", False)]
+        skipped = [e.model_name for e in detectors if not getattr(e, "is_adaptive", False)]
         if skipped:
             print(f"  [FILTER] Skipping non-DL models for TTA scenario: {skipped}")
         return adaptive
 
-    @staticmethod
-    def _streamable_only(executors):
-        """S3 iterates by window (`n_windows = len(y_test)`); a `raw_native` detector
-        (Alves's model-free floors) reports one score per timestep over the whole,
-        unwindowed series instead — slicing it by window index would only ever touch a
-        small, wrong prefix of it. Skip rather than silently misalign."""
-        streamable = [e for e in executors if e.score_resolution != ScoreResolution.RAW_NATIVE]
-        skipped = [e.model_name for e in executors
-                   if e.score_resolution == ScoreResolution.RAW_NATIVE]
-        if skipped:
-            print(f"  [FILTER] Skipping unwindowed models for a streaming scenario: {skipped}")
-        return streamable
-
     # ------------------------------------------------------------------
     # Scenarios
     # ------------------------------------------------------------------
-    def _run_scenario(self, scenario_name: str, executors) -> list[CellResult]:
+    def _run_scenario(self, scenario_name: str, detectors) -> list[CellResult]:
         scenario = Scenario.parse(scenario_name)
         views = self.views
 
         # Every cell starts from the fitted model, never from another cell's adaptation.
-        for executor in executors:
-            executor.restore()
+        for detector in detectors:
+            detector.restore()
         self.tta_manager.reset()
 
         if scenario is Scenario.S1:
-            return run_s1_offline(executors, self.scores, self.train_s, self.infer_ms)
+            return run_s1_offline(detectors, self.scores, self.train_s, self.infer_ms)
 
         if scenario.adapts and not self.cfg.tta.enabled:
             print(f"  [{scenario.name}] tta.enabled is False — skipping, the cell adapts.")
             return []
 
         if scenario is Scenario.S2:
-            adaptive = self._adaptive_only(executors)
+            adaptive = self._adaptive_only(detectors)
             if not adaptive:
                 print("  [S2] No DL models available — skipping S2.")
                 return []
             return run_streaming(
-                adaptive, views, self.scores, self.train_s,
-                batch_size=self.cfg.tta.batch_size,
+                adaptive, views, self.scores, self.train_s, self.alignments,
+                batch_size=self.stream_batch,
                 tta_manager=self.tta_manager,
             )
 
         if scenario is Scenario.S3:
-            streamable = self._streamable_only(executors)
-            if not streamable:
-                print("  [S3] No streaming-compatible models available — skipping S3.")
-                return []
             results = []
             for dynamic_method in self.cfg.threshold.dynamic:
                 print(f"  [S3] Running dynamic thresholding with method: "
                       f"{dynamic_method.upper()} (no TTA)")
                 results.extend(run_streaming(
-                    streamable, views, self.scores, self.train_s,
-                    batch_size=self.cfg.tta.batch_size,
-                    policies=streaming_policies(dynamic_method, streamable, self.scores,
+                    detectors, views, self.scores, self.train_s, self.alignments,
+                    batch_size=self.stream_batch,
+                    policies=streaming_policies(dynamic_method, detectors, self.scores,
                                                 self.cfg.threshold),
                 ))
             return results
 
-        if scenario in (Scenario.S4_PRED, Scenario.S4_GATE):
-            # `2026-09-21-claim-is-the-threshold-by-adaptation-grid`: S4 is two cells, not
-            # one — bare "s4" would leave the run not saying which gate it used.
-            gate = "frozen" if scenario is Scenario.S4_PRED else "dynamic"
-            adaptive = self._adaptive_only(executors)
+        if scenario is Scenario.S4_GATE:
+            adaptive = self._adaptive_only(detectors)
             if not adaptive:
-                print(f"  [S4-{gate.upper()}] No DL models available — skipping S4.")
+                print("  [S4-GATE] No DL models available — skipping S4-gate.")
                 return []
             results = []
             for dynamic_method in self.cfg.threshold.dynamic:
-                print(f"  [S4-{'PRED' if gate == 'frozen' else 'GATE'}] "
-                      f"TTA + Dynamic threshold ({dynamic_method.upper()})")
+                print(f"  [S4-GATE] TTA + Dynamic threshold ({dynamic_method.upper()})")
                 results.extend(run_streaming(
-                    adaptive, views, self.scores, self.train_s,
-                    batch_size=self.cfg.tta.batch_size,
+                    adaptive, views, self.scores, self.train_s, self.alignments,
+                    batch_size=self.stream_batch,
                     tta_manager=self.tta_manager,
                     policies=streaming_policies(dynamic_method, adaptive, self.scores,
                                                 self.cfg.threshold),
-                    gate=gate,
                 ))
             return results
 
@@ -220,18 +213,13 @@ class ExperimentPipeline:
     # ------------------------------------------------------------------
     def _evaluate_results(self, results: list[CellResult], threshold_methods: list):
         for result in results:
-            executor = next(
-                (e for e in self.executors if e.model_name == result.model_name), None)
-            if executor is None:
-                raise RuntimeError(f"No executor named {result.model_name!r} to evaluate.")
+            detector = next(
+                (e for e in self.detectors if e.model_name == result.model_name), None)
+            if detector is None:
+                raise RuntimeError(f"No detector named {result.model_name!r} to evaluate.")
 
-            meta = self.views["meta"]
-            alignment = PointAlignment.for_resolution(
-                executor.score_resolution, meta["window"], meta["stride"],
-                y_point=self.views["y_test_point"], y_window=self.views["y_test"],
-                y_raw=self.views["y_test_raw"],
-            )
-            s_test_raw = flatten_scores(result.anomaly_score_test)
+            alignment = self.alignments[result.model_name]
+            s_test_raw = alignment.rows(result.anomaly_score_test)
             alignment.check(s_test_raw, result.model_name)
 
             # Raw scores are what a streaming threshold consumes and the model does not
@@ -243,30 +231,23 @@ class ExperimentPipeline:
                     val=np.asarray(self.scores[result.model_name]["val"]),
                     test=s_test_raw,
                     label=alignment.labels,
-                    resolution=executor.score_resolution.value,
+                    resolution=detector.score_resolution.value,
                 )
 
-            scored = self._orient(result, executor, alignment, s_test_raw)
-
-            q_name = quantile_name(self.cfg.threshold.target_fpr)
-            q_value = quantile_threshold(scored.s_train, self.cfg.threshold.target_fpr,
-                                         method="linear")
-            gating_ratio = float(np.mean(scored.s_test < q_value))
-            print(f"  [{result.model_name}] Gating Ratio: {gating_ratio:.2%} "
-                  f"(Threshold {q_name}: {q_value:.6f})")
+            scored = self._orient(result, detector, alignment, s_test_raw)
 
             for decision in self._decisions(result, scored, threshold_methods):
                 self._evaluate_and_save(result, scored, decision)
 
-    def _orient(self, result: CellResult, executor, alignment: PointAlignment,
+    def _orient(self, result: CellResult, detector, alignment: PointAlignment,
                 s_test_raw: np.ndarray) -> "_Scored":
         """Orient the scores higher-is-worse and line them up with the labels."""
-        train_raw = flatten_scores(result.anomaly_score_train)
-        direction = getattr(executor, "score_direction", "higher_is_worse")
+        train_raw = alignment.rows(result.anomaly_score_train)
+        direction = getattr(detector, "score_direction", "higher_is_worse")
         # Both calls normalise against the same training statistics, so mu/std on the
         # processor stay the training ones whichever split is being oriented.
         _, s_val = self.score_processor.process(
-            train_raw, self.scores[executor.model_name]["val"], direction=direction
+            train_raw, self.scores[detector.model_name]["val"], direction=direction
         )
         s_train, s_test = self.score_processor.process(train_raw, s_test_raw, direction=direction)
         return _Scored(

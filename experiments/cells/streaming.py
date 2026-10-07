@@ -7,12 +7,9 @@ Streaming cells S2, S3 and S4 — one loop, two switches.
                              post-hoc by the runner (as in S1).
     None          given      S3: weights frozen, a streaming threshold policy
                              predicts per window.
-    given         given      S4: both. `gate` picks what decides which points the
-                             update trusts: "frozen" is S4-pred (the same frozen
-                             `tau` S2 gates on), "dynamic" is S4-gate (the streaming
-                             policy's own prediction); never both, so the scenario
-                             name can say which one truthfully
-                             (`2026-09-21-claim-is-the-threshold-by-adaptation-grid`).
+    given         given      S4-gate: both. The streaming policy's own prediction
+                             decides which points the update trusts, where S2 uses
+                             the frozen `tau`.
 
 Per batch and per detector the order is fixed: observe, score, predict, adapt. S1 is
 not a streaming cell and stays in `s1_offline.py`.
@@ -27,7 +24,7 @@ import time
 import numpy as np
 
 from experiments.cells.result import CellResult, Scenario
-from tsad.detectors.base import ScoreResolution
+from tsad.data import sliding_windows
 from tsad.evaluation import cap_scores
 from tsad.detectors.registry import detector_input
 
@@ -47,10 +44,13 @@ class _UpdateStats:
         self.selected += int(update_result.selected_count)
         self.seen += int(update_result.total_count)
         if update_result.selected_count > 0:
-            bl = batch_labels.ravel()
-            sm = update_result.update_mask.ravel()
-            n_common = min(len(bl), len(sm))
-            self.contaminated += int(np.sum(bl[:n_common][sm[:n_common]] == 1))
+            mask = np.asarray(update_result.update_mask, dtype=bool)
+            labels = np.asarray(batch_labels) == 1
+            if mask.ndim == 1 and labels.ndim == 2 and len(mask) == len(labels):
+                labels = labels.any(axis=1)      # a per-window mask: a window is anomalous if any step is
+            if mask.shape != labels.shape:
+                raise ValueError(f"update mask {mask.shape} does not line up with labels {labels.shape}")
+            self.contaminated += int(np.sum(labels[mask]))
 
     @property
     def contamination(self) -> float:
@@ -62,15 +62,15 @@ class _UpdateStats:
 
 
 def run_streaming(
-    executors,
+    detectors,
     views: dict,
     scores: dict,
     train_s: dict,
+    alignments: dict,
     batch_size: int,
     tta_manager=None,
     policies: dict = None,
-    gate: str = "frozen",
-) -> list[CellResult]:
+) ->list[CellResult]:
     """
     Stream the test windows through every detector once, in batches of `batch_size`.
 
@@ -81,23 +81,19 @@ def run_streaming(
         into the result).
     train_s : dict
         Model name -> the fit time the runner measured, carried into the result.
+    alignments : dict
+        Model name -> its `PointAlignment`; a streaming policy is fed `rows` of each batch,
+        one score per evaluated row in time order.
     tta_manager : TTAManager or None
         None switches adaptation off (S3).
     policies : dict or None
         Model name -> the streaming `ThresholdPolicy` the runner calibrated for it.
         None switches the streaming threshold off (S2).
-    gate : "frozen" | "dynamic"
-        Only meaningful with both switches on (S4); see the module docstring.
     """
-    if gate not in ("frozen", "dynamic"):
-        raise ValueError(f"gate must be 'frozen' or 'dynamic', got {gate!r}.")
     if policies is not None and not policies:
         raise ValueError("A streaming threshold needs a calibrated policy per model.")
     if tta_manager is None and policies is None:
         raise ValueError("A streaming cell adapts, thresholds, or both; this one does neither.")
-    if gate == "dynamic" and (tta_manager is None or policies is None):
-        raise ValueError("The dynamic gate is the streaming threshold gating the update; "
-                         "it needs both a policy and a TTA manager.")
 
     n_windows = len(views["y_test"])
     batch_size = max(1, int(batch_size))
@@ -107,14 +103,14 @@ def run_streaming(
     dyn_method = next(iter(policies.values())).name if policies is not None else None
     if tta_manager is not None and policies is not None:
         tag = "S4"
-        scenario = Scenario.S4_GATE if gate == "dynamic" else Scenario.S4_PRED
-        scenario_name = f"S4-{'GATE' if gate == 'dynamic' else 'PRED'}+DYN_{dyn_method.upper()}+{method_tag}"
+        scenario = Scenario.S4_GATE
+        scenario_name = f"S4-GATE+DYN_{dyn_method.upper()}+{method_tag}"
     elif tta_manager is not None:
         tag, scenario, scenario_name = "S2", Scenario.S2, f"S2+{method_tag}"
     else:
         tag, scenario, scenario_name = "S3", Scenario.S3, f"S3+DYN_{dyn_method.upper()}"
 
-    names = [e.model_name for e in executors]
+    names = [e.model_name for e in detectors]
     streaming_scores = {n: [] for n in names}
     streaming_dims = {n: [] for n in names}
     streaming_preds = {n: [] for n in names}
@@ -129,35 +125,27 @@ def run_streaming(
         + (f" | dyn_method={dyn_method}" if dyn_method else "")
     )
 
-    y_test = views["y_test"]
-    y_point = views["y_test_point"] if tta_manager is not None else None
+    # The raw point labels windowed like the inputs, shaped like the point scores, for the
+    # contamination diagnostic: a window the strategy trusted counts every position of it.
+    window_labels = (
+        sliding_windows(views["y_test_raw"].reshape(-1, 1), window, views["meta"]["stride"])[:, :, 0]
+        if tta_manager is not None else None
+    )
 
     for start in range(0, n_windows, batch_size):
         end = min(start + batch_size, n_windows)
-        batch_labels = None
-        if tta_manager is not None:
-            # Point labels for the same span, shaped like the point scores. `y_point` is
-            # only ever built when test windows tile the series (`Preprocessor.process`);
-            # a `window_native` detector (CANDI's own protocol, overlapping test windows)
-            # has no point-level labels to slice, so this diagnostic falls back to the
-            # window-level "any" labels every stride has (`views["y_test"]`) —
-            # contamination is reported per window rather than per timestep, which is
-            # what CANDI reports too.
-            batch_labels = (
-                y_point[start * window:end * window].reshape(end - start, window)
-                if len(y_point) else y_test[start:end].reshape(end - start, 1)
-            )
+        batch_labels = window_labels[start:end] if tta_manager is not None else None
 
-        for executor in executors:
-            name = executor.model_name
-            input_x = detector_input(executor, views, "test")[start:end]
+        for detector in detectors:
+            name = detector.model_name
+            input_x = detector_input(detector, views, "test")[start:end]
 
             # The trend estimate sees the batch before the model does, as in
             # `reference/M2N2/Exp/MLP.py:196`.
-            executor.observe(input_x)
+            detector.observe(input_x)
 
             t0 = time.perf_counter()
-            batch_scores, batch_dims = executor.score(input_x)
+            batch_scores, batch_dims = detector.score(input_x)
             infer_ms[name] += (time.perf_counter() - t0) * 1000
             # Capped before the policy, the gate and the reported scores read it.
             n_capped[name] += int(np.sum(~np.isfinite(batch_scores)))
@@ -169,7 +157,8 @@ def run_streaming(
 
             batch_preds = None
             if policies is not None:
-                batch_preds, batch_th_trace = policies[name].predict(batch_scores)
+                batch_preds, batch_th_trace = policies[name].predict(
+                    alignments[name].rows(batch_scores))
                 streaming_preds[name].append(batch_preds)
                 streaming_ths[name].append(batch_th_trace)
 
@@ -177,26 +166,25 @@ def run_streaming(
                 continue
 
             # The strategy gates per timestep, so it is given the per-timestep scores; a
-            # window with one bad timestep still contributes its clean ones. With the
-            # frozen gate no mask is passed and the strategy falls back to its own frozen
-            # `tau` — the exact call S2 makes. With the dynamic gate the streaming
-            # prediction is passed as an explicit mask; the window-level decision covers
-            # every timestep under it, which is what a window-level threshold claims.
+            # window with one bad timestep still contributes its clean ones. Without a
+            # streaming policy (S2) no mask is passed and the strategy falls back to its
+            # own frozen `tau`. With one (S4-gate) the streaming prediction is passed as
+            # an explicit mask; a decision per window covers every timestep under it, which
+            # is what a window-level threshold claims, and tiled timestep decisions keep theirs.
             external_mask = None
-            if gate == "dynamic":
+            if policies is not None:
                 normal = (np.asarray(batch_preds).reshape(-1) == 0)
-                external_mask = (normal.reshape(len(input_x), window)
-                                 if executor.score_resolution == ScoreResolution.TIMESTEP
-                                 else np.repeat(normal[:, None], window, axis=1))
+                external_mask = np.broadcast_to(
+                    normal.reshape(len(input_x), -1), (len(input_x), window)).copy()
             update_result = tta_manager.update(
-                executor, input_x, cap_scores(executor.point_scores(input_x)), external_mask=external_mask
+                detector, input_x, cap_scores(detector.point_scores(input_x)), external_mask=external_mask
             )
             if update_result is not None:
                 stats[name].add(update_result, batch_labels)
 
     results = []
-    for executor in executors:
-        name = executor.model_name
+    for detector in detectors:
+        name = detector.model_name
         model_stats = stats[name]
 
         final_scores = (np.concatenate(streaming_scores[name], axis=0)
@@ -222,7 +210,7 @@ def run_streaming(
             print(f"    [WARN] {n_capped[name]} non-finite scores were capped (`cap_scores`).")
 
         if tta_manager is not None:
-            note = tta_manager.summary(executor)
+            note = tta_manager.summary(detector)
             if note:
                 print(f"    [{method_tag}] {note}")
 
