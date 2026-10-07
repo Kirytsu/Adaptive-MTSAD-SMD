@@ -6,11 +6,11 @@ adaptation help each other**, or whether either alone accounts for the gain.
 
 > **Status.** Parameters, detector roster, threshold family and the five-cell design
 > described below are wired in code, not just decided — check `tsad/config.py` and
-> `tsad/configs/baseline.py` for the values currently running. One internal cleanup is
-> still open: a few cells still write scores onto detector objects instead of only
-> returning them (tracked in the vault, not a claim this file makes). Every claim here
-> cites either a file under `reference/` or a paper identifier. Nothing in this file is
-> asserted from memory.
+> `tsad/configs/baseline.py` for the values currently running (the baseline preset runs
+> S1 and S3; adaptation is off until `tta.enabled` is turned on). Claims about the papers
+> cite either a file under `reference/` or a paper identifier; the provenance of each
+> parameter value, and which ones are weakly sourced, is in the vault notes named at the
+> end of the parameters section.
 
 ---
 
@@ -54,6 +54,12 @@ stream drifts upward, a frozen gate is exceeded by nearly every window, the upda
 empties and adaptation stops when it is most needed. The gap between those two cells is
 the headline measurement.
 
+The gate described above is M2N2's. CANDI selects whole windows by its own rule: a latent
+distance test plus a score test against its own threshold (the (100 − α)th percentile of
+validation scores). In S2 and S4-pred that threshold stays CANDI's own; in S4-gate the
+streaming threshold's decision replaces the score test, so the two S4 cells differ for
+CANDI as well (`tsad/adaptation/candi.py`, `CANDIStrategy.curate`).
+
 ### Thresholds
 
 Four reported policies, forming a 2×2 of static/streaming × parametric/non-parametric,
@@ -63,7 +69,7 @@ plus an oracle ceiling that is never compared as a peer.
 |---|---|---|
 | **Static** | P99 of validation scores | POT |
 | **Streaming** | NDT | DSPOT |
-| **Ceiling** | grid search / best-F1 (uses test labels) | |
+| **Ceiling** | best-F1 oracle: F1 after point adjustment, searched over the test scores (uses test labels) | |
 
 - **P99** — supported upstream as `th_q99` (`reference/M2N2/Exp/Tester.py:107`).
 - **POT** — as OmniAnomaly implements it (`reference/OmniAnomaly/omni_anomaly/eval_methods.py:120`):
@@ -91,12 +97,10 @@ NDT has no false-alarm parameter and is exempt by construction.
 
 | Role | Model | Input | Source |
 |---|---|---|---|
-| Floor | arithmetic mean of standardised metrics | per timestep | Alves §3 |
-| Floor | PCA, CEV τ = 0.5 | per timestep, no window | Alves §2.3 |
-| Classical | PCA | flattened window | `reference/CANDI/TSB-AD/TSB_AD/models/PCA.py` |
-| Classical | Isolation Forest, 100 trees, 256 samples | flattened window | `.../models/IForest.py` |
+| Classical | PCA, 0.25 components | flattened window | `reference/CANDI/TSB-AD/TSB_AD/models/PCA.py`, value from `HP_list.py:99` |
+| Classical | Isolation Forest, 25 trees, 256 samples, 0.8 of the features | flattened window | `.../models/IForest.py`; 25 and 0.8 from `HP_list.py:97`, 256 is the library default |
 | Deep | **USAD**, latent 40, α 0.1, β 0.9 | window, **min-max** scaled | `reference/M2N2/cfgs/model/USAD.yaml` |
-| Deep | **LSTM-AE**, latent 128, 3 layers, dropout 0.1 | window | `reference/M2N2/cfgs/model/LSTMEncDec.yaml` |
+| Deep | **LSTM-AE**, hidden 128 (the yaml's `latent_dim`), 3 layers, dropout 0.1 | window | `reference/M2N2/cfgs/model/LSTMEncDec.yaml` |
 | Deep, comparison only | MLP, latent 128 | window | `reference/M2N2/models/MLP.py`, identical to CANDI's `modeling_mlp.py` |
 
 USAD and LSTM-AE are the detectors the thesis adapts, under both M2N2 and CANDI. MLP is the
@@ -108,7 +112,8 @@ USAD alone takes min-max input: its decoder ends in a Sigmoid, and its author's 
 Sigmoid cannot reach any value outside [0, 1], putting a floor of `(|x| − 1)²` under the
 reconstruction error of ordinary normal windows.
 
-The classical detectors read flattened raw windows, matching the TSB-AD wrappers. A
+The classical detectors read flattened raw windows, matching the TSB-AD wrappers; they are
+comparison detectors, so only S1 and S3 apply to them (they have nothing to adapt). A
 nine-statistic feature input (mean, std, max, min, range, first, last, delta, slope) exists
 as a declared ablation — it is this project's own construction, not an upstream baseline.
 M2N2 ships no classical baseline at all.
@@ -154,21 +159,28 @@ sources are reconciled by reasoning from all of them.
 | train optimizer | Adam 1e-3, wd 0 | Adam 1e-4, wd 1e-4 | Adam 1e-3, wd 0 | matches the batch and epoch choice |
 | TTA batch | 1 | 256 | 1 | monitoring decides per arriving window |
 | TTA optimizer | plain SGD, 1 step per batch | SGD, momentum 0.9, Nesterov | each keeps its own | method knob |
-| TTA learning rate | 1e-3 untuned default; 0.05–0.1 tuned per SMD machine | 0.01 untuned (TSB-AD `HP_list.py:122`); tuned per machine and α in its scripts | M2N2 1e-3, CANDI 0.01 | each method's own untuned value, so no label-selected knob enters the grid |
-| CANDI steps / gating / α | — | 5 / 0.5 untuned; α ∈ {0.5, 1, 5} | 5 / 0.5 / 5 | the paper presents the method at α = 5 |
+| TTA learning rate | 1e-3 yaml default (SWaT); 0.05–0.1 per SMD machine, grid-searched on test F1 | 0.01 from TSB-AD's `Optimal_Multi_algo_HP_dict` (`HP_list.py:122`), a tuned table; its own config says 1e-4; its scripts use 0.001–0.1 per machine and α | M2N2 1e-3, CANDI 0.01 | provisional: neither value is untuned in the strict sense, and neither source covers USAD or LSTM-AE; the final values are set in the next effort |
+| CANDI steps / gating / α | — | 5 / 0.5 from the same TSB-AD table (`HP_list.py:122`); α ∈ {0.5, 1, 5} | 5 / 0.5 / 5 | provisional; the paper presents the method at α = 5 |
 | SANA | — | `TCN_iTrans` (temporal convolution + inter-variable attention) | `TCN_iTrans` | what the paper describes |
 | scaler | std | standard | standard, **min-max for USAD** | scaling is part of USAD's design |
 | validation split | none | 0.8 / 0.2 | 0.2 chronological | CANDI needs it; it also removes LSTM-AE's Mahalanobis statistics being fitted on memorised training errors |
 | threshold calibration | training statistics | 99.5th percentile of validation | validation | training scores are what the optimizer minimised, so their quantile is optimistically tight |
-| seeds | 2023 | 3 seeds | 2023, 2024, 2025 | one run is not reportable |
+| seeds | 2023 | 3 seeds | 2023, 2024, 2025 (`--seeds`; the default is the single seed 2023) | one run is not reportable |
 
 Both references tune their test-time settings per machine, and CANDI selects them against
 test labels. Those values are not inherited — a per-machine tuned knob inside the arm being
 measured would confound it. Where a paper and its code disagree, the paper is followed.
 
-The threshold family is this project's own. Every other value traces to a paper or a file
-under `reference/`. Separate reproduction runs re-run each paper on its own settings and
-machines, to check the ports against the published numbers before the thesis grid runs.
+The threshold family is this project's own. Several shared values have no single upstream
+source: `pot_init_quantile` 0.98 and `target_fpr` 0.01 are this project's choices,
+LSTM-AE's layers and dropout come from M2N2's model file rather than the LSTM-AE paper,
+and USAD's latent size 40 is the yaml default (M2N2's own SMD scripts use 38,
+`reference/M2N2/scripts/baselines/test/USAD.sh:8`).
+The vault's *Provenance of M2N2 and CANDI parameters* and *Provenance of detector and
+threshold parameters* notes (`research/Dynamic AD/documentation/`) list each value with
+its source or the lack of one. Separate reproduction runs re-run each paper on its own
+settings and machines, to check the ports against the published numbers before the thesis
+grid runs.
 
 ---
 
@@ -186,10 +198,10 @@ python run.py --set train.epochs=1 --set models.ae_lstm.params.hidden=64
 as the field's type, lists are comma-separated (`--set scenarios=s1,s3`), and an unknown
 path or bad value stops the run before it starts (`tsad/overrides.py`).
 
-`run_gpu.ps1` activates the venv and forwards `@args`. Configuration is the typed
-`ExperimentConfig` in `tsad/config.py` with presets in `tsad/configs/`; CLI
-flags override a preset through `dataclasses.replace`. There are no environment variables
-and no JSON configuration.
+`run_gpu.ps1` pins the venv's `python.exe` (it does not run `Activate.ps1`) and forwards
+`@args`. Configuration is the typed `ExperimentConfig` in `tsad/config.py` with presets in
+`tsad/configs/`; CLI flags override a preset through `dataclasses.replace`. There are no
+environment variables and no JSON configuration.
 
 Results land in `runs/<dataset>/<machine>/<models>/[<tta>]/metrics.csv` with per-scenario
 artifact folders beside it.
@@ -203,7 +215,7 @@ Two packages, one dependency rule: **`experiments/` imports `tsad/`, never the r
 ```
 tsad/              library — knows nothing about the scenarios
   config.py          typed ExperimentConfig
-  configs/           presets (baseline, and one reproduction preset per paper)
+  configs/           presets (baseline; reproduction presets live in experiments/repro/)
   data/              load → scale → window
   detectors/         one file per detector + registry.py
   adaptation/        M2N2 and CANDI strategies
@@ -213,12 +225,20 @@ tsad/              library — knows nothing about the scenarios
 experiments/       composition — the only place S1…S4 exist
   cells/             s1_offline, and streaming (S2, S3 and S4 are one loop; S4-pred and
                      S4-gate differ by its `gate` arg)
-  runner.py          sweep over machine × detector × policy × seed
-run.py             CLI
+  runner.py          ExperimentPipeline: load → preprocess → fit → score → cells → evaluate → save
+  cli.py, overrides.py, sweep.py     argument parsing, preset + --set resolution, the
+                     seed × machine × model loop (what run.py calls)
+  fitting.py, gate.py, policies.py  detector fitting, TTA gate calibration, streaming
+                     threshold-policy building, pulled out of the runner
+  artifacts.py, results.py, run_folder.py, seeding.py   run folder + config.json, result
+                     rows and metrics.csv, saved arrays/plots, the one seeding call
+  repro/             reproduction presets and pass/fail verdicts, one pair per paper
+run.py             thin CLI entry point; argument parsing and the sweep loop live in experiments/
 tests/
+tools/             verify_saved_runs.py, recomputes every saved metrics.csv row from its arrays
 data/              SMD and ASD raw series
 runs/              results and artifacts
-scratch/           throwaway diagnostics, not pipeline code
+scratch/           throwaway diagnostics, not pipeline code (repro/, diag/, _archive/)
 reference/         M2N2, CANDI and OmniAnomaly, vendored read-only as protocol specs
 ```
 
