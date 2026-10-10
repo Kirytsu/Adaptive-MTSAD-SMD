@@ -69,8 +69,9 @@ class TrainConfig:
     # Early stopping on the calibration tail's reconstruction loss: stop after `patience`
     # epochs in a row that fail to improve the best loss by `min_delta`, and keep the best
     # epoch's weights. Both are TSB-AD's M2N2 values (`reference/CANDI/TSB-AD/TSB_AD/models/
-    # M2N2.py:152`, `utils/torch_utility.py:9`). None runs every epoch and keeps the last one,
-    # as the reference protocols do.
+    # M2N2.py:152`, `utils/torch_utility.py:9`). None runs every epoch and keeps the last one.
+    # The references differ: M2N2 keeps the epoch with the lowest mean training loss
+    # (`reference/M2N2/Exp/MLP.py:59-62`), CANDI the best validation epoch, checked every 5.
     patience: int | None = 5
     min_delta: float = 1e-4
     lr: float = 1e-3
@@ -97,7 +98,8 @@ class TTAConfig:
     lr: float = 0.01
     # M2N2's test-time normalization. Switchable independently of `enabled`, because the
     # ablation that motivates it is the 2x2 of detrend against adaptation.
-    # On for the thesis grid: M2N2 Table 3 shows adaptation without it collapses.
+    # On for the thesis grid: M2N2 Table 3 shows adaptation is weaker without it (2-1: TTA alone
+    # AUROC 0.689, detrend alone 0.749, both 0.764).
     # Only the cells that adapt feed it (S2, S4-gate); S3 streams a threshold over frozen
     # weights and scores the stream exactly as S1 does.
     detrend: bool = True

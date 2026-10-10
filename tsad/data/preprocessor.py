@@ -64,7 +64,8 @@ class Preprocessor:
                 f"fewer than one window of {window}."
             )
 
-        # 2. Scale (fit on the training portion only — M2N2/CANDI protocol)
+        # 2. Scale (fit on the fit portion only, CANDI's protocol; M2N2 fits on all of train,
+        #    `reference/M2N2/data/load_data.py:419-420`)
         train_scaled = self.scaler.fit_transform(fit_raw)     # (T_fit, D)
         val_scaled = self.scaler.transform(val_raw)           # (T_val, D)
         test_scaled = self.scaler.transform(test_raw)         # (T_test, D)

@@ -17,6 +17,8 @@ Sources, all under `reference/M2N2/`:
 
 Usage: `from experiments.repro.repro_m2n2 import build; build("2-1", "mlp_online_detrend")`.
 """
+import dataclasses
+
 from tsad.config import (
     CandiConfig, DataConfig, ExperimentConfig, LSTMAEParams, MLPParams, ModelConfig,
     PreprocessConfig, ThresholdConfig, TrainConfig, TTAConfig, USADParams,
@@ -35,13 +37,19 @@ _MLP_TTA = {
 # Table 1's paper numbers live in `scratch/repro/m2n2_paper_table.csv` (read by
 # `paper_check.py`), the one home — not duplicated here.
 
-# Table 3's 2x2 ablation on 2-1 (detrend x TTA), AUROC / AUPRC only (threshold-free).
+# Table 3's 2x2 ablation on 2-1 (detrend x TTA), AUROC / AUPRC only (threshold-free), read
+# from the paper itself (arXiv 2312.11976, Table 3; F1-PA is the column these were once
+# shifted into: 0.814 / 0.855 / 0.881 / 0.974).
 PAPER_TABLE3_2_1 = {
     (False, False): {"AUROC": 0.674, "AUPRC": 0.190},   # neither
-    (True, False):  {"AUROC": 0.855, "AUPRC": 0.749},   # detrend alone
-    (False, True):  {"AUROC": 0.881, "AUPRC": 0.689},   # TTA alone
-    (True, True):   {"AUROC": 0.974, "AUPRC": 0.764},   # both (M2N2's full method)
+    (True, False):  {"AUROC": 0.749, "AUPRC": 0.205},   # detrend alone
+    (False, True):  {"AUROC": 0.689, "AUPRC": 0.204},   # TTA alone
+    (True, True):   {"AUROC": 0.764, "AUPRC": 0.280},   # both (M2N2's full method)
 }
+
+# `scripts/baselines/train/USAD.sh` sets `epochs=30` on every SMD row; the MLP and LSTM-AE
+# scripts set none, so those keep `train_defaults.yaml`'s 10.
+USAD_EPOCHS = 30
 
 
 def _base(machine: str, seed: int) -> ExperimentConfig:
@@ -99,6 +107,7 @@ def build(machine: str, variant: str, seed: int = 2021) -> ExperimentConfig:
         return _with_tta(cfg, method="m2n2", enabled=True, detrend=True, lr=tta["ttlr"],
                          gamma=tta["gamma"], scenarios=["s1", "s2"])
     if variant == "usad_offline":
+        cfg = dataclasses.replace(cfg, train=dataclasses.replace(cfg.train, epochs=USAD_EPOCHS))
         return _only_model(cfg, "usad")
     if variant == "lstm_offline":
         return _only_model(cfg, "ae_lstm")
@@ -106,7 +115,6 @@ def build(machine: str, variant: str, seed: int = 2021) -> ExperimentConfig:
 
 
 def _with_tta(cfg, *, method, enabled, detrend, scenarios=("s1",), lr=1e-3, gamma=0.99):
-    import dataclasses
     return dataclasses.replace(
         cfg,
         tta=TTAConfig(method=method, enabled=enabled, batch_size=1, lr=lr,
@@ -116,7 +124,6 @@ def _with_tta(cfg, *, method, enabled, detrend, scenarios=("s1",), lr=1e-3, gamm
 
 
 def _only_model(cfg, key: str):
-    import dataclasses
     models = {name: dataclasses.replace(mc, enabled=(name == key)) for name, mc in cfg.models.items()}
     return dataclasses.replace(cfg, models=models)
 

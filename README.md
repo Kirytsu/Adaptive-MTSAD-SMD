@@ -30,9 +30,10 @@ for the whole stream. CANDI (arXiv:2604.01845) sets its threshold once from vali
 scores. So the streaming-threshold axis is unclaimed, and it is the axis carrying the
 variance.
 
-**Adaptation without trend handling is known to fail.** M2N2's own ablation (their Table 3)
-reports that model updates *without* the detrending module collapse — MSL F1 0.019 against
-0.440 with both components. Any TTA arm here must carry both halves.
+**Adaptation without trend handling is weaker, and can fail.** M2N2's own ablation (their
+Table 3) reports that model updates *without* the detrending module collapse on MSL (F1 0.019
+against 0.440 with both components); on SMD 2-1 the AUROC is 0.689 for adaptation alone, 0.749
+for detrending alone and 0.764 for both. Any TTA arm here must carry both halves.
 
 ---
 
@@ -85,7 +86,7 @@ plus an oracle ceiling that is never compared as a peer.
   paper runs n = 1000–2000 and d ∈ {10, 50, 450}, and states that n is not a sensitive
   parameter.
 - **NDT** — Hundman et al., arXiv:1802.04431. EWMA-smoothed errors over `h = 2100`;
-  `ε = μ(e_s) + z·σ(e_s)` with `z ∈ {2.5 … 10.0}` chosen by
+  `ε = μ(e_s) + z·σ(e_s)` with `z ∈ {2.5 … 10.0}` (telemanom's code searches 2.5 … 11.5 and falls back to 12; ours follows the code) chosen by
   `argmax [Δμ/μ + Δσ/σ] / (|e_a| + |E_seq|²)`; pruning at `p = 0.13`. Pruning is not
   optional — without it their precision falls from 87.5% to 48.9%.
 
@@ -154,12 +155,12 @@ sources are reconciled by reasoning from all of them.
 |---|---|---|---|---|
 | window | 5 on SMD (12 is a default never run on SMD) | 10 | 10 | CANDI's SMD value; M2N2's 5 is paired with a latent of 16 |
 | stride train / test | 5 / 5 on SMD | 1 / 1 | 1 / 1 | overlap gives more training windows; test windows overlap and each is scored on its last row (OmniAnomaly's protocol), so every row from the `window`-th on has one score. The M2N2 reproduction preset keeps its tiled stride |
-| train batch / epochs | 64 / 10 | 256 / 30 | 256 / 30, early stopping | CANDI's pair; training loss is still falling at epoch 10. Early stopping on the calibration tail (patience 5, minimum improvement 1e-4) keeps the best epoch; USAD ignores it and trains all epochs |
-| train optimizer | Adam 1e-3, wd 0 | Adam 1e-4, wd 1e-4 | Adam 1e-3, wd 0 | M2N2's, kept |
+| train batch / epochs | 8 on SMD (64 is the yaml/SWaT default) / 10 (USAD's SMD script: 30) | 256 / 30 | 256 / 30, early stopping | CANDI's pair; training loss is still falling at epoch 10. Early stopping on the calibration tail (patience 5, minimum improvement 1e-4) keeps the best epoch; USAD ignores it and trains all epochs |
+| train optimizer | AdamW 1e-3, wd 0 (Adam for LSTM-AE and USAD) | Adam 1e-4, wd 1e-4 | AdamW 1e-3, wd 0 (Adam for LSTM-AE and USAD) | M2N2's, kept |
 | TTA batch | 1 | 256 | M2N2 1, CANDI 256 | each method's own; at batch 256 M2N2 keeps almost none of its gain (vault check, one seed) |
 | TTA optimizer | plain SGD, 1 step per batch | SGD, momentum 0.9, Nesterov | each keeps its own | method knob |
 | TTA learning rate | 1e-3 yaml default (SWaT); 0.05–0.1 per SMD machine, grid-searched on test F1 | 0.01 from TSB-AD's `Optimal_Multi_algo_HP_dict` (`HP_list.py:122`), a tuned table; its own config says 1e-4; its scripts use 0.001–0.1 per machine and α | 0.01 for both | provisional: plain SGD at test time needs a larger value than Adam's 1e-3 at training for the same step (reasoning, not measured); inside M2N2's cross-dataset range, equal to CANDI's. Neither source covers USAD or LSTM-AE. Revisited under stride 1, with `gamma` 0.99 and the CANDI values |
-| CANDI steps / gating / α | — | 5 / 0.5 from the same TSB-AD table (`HP_list.py:122`); α ∈ {0.5, 1, 5} | 5 / 0.5 / 5 | provisional; the paper presents the method at α = 5 |
+| CANDI steps / gating / α | — | 5 / 0.5 from the same TSB-AD table (`HP_list.py:122`); α ∈ {0.5, 1, 5} | 5 / 0.5 / 5 | provisional; α = 5 is one of the three values the paper reports (0.5, 1, 5) |
 | SANA | — | `TCN_iTrans` (temporal convolution + inter-variable attention) | `TCN_iTrans` | what the paper describes |
 | scaler | std | standard | standard, **min-max for USAD** | scaling is part of USAD's design |
 | validation split | none | 0.8 / 0.2 | 0.2 chronological | CANDI needs it; it also removes LSTM-AE's Mahalanobis statistics being fitted on memorised training errors |
@@ -222,8 +223,9 @@ tsad/              library — knows nothing about the scenarios
   evaluation/        metrics (point-wise, ranking, debug diagnostics)
   reporting/         figure builders, result tables, cross-machine aggregation
 experiments/       composition — the only place S1…S4 exist
-  cells/             s1_offline, and streaming (S2, S3 and S4-gate are one loop, with
-                     switches for adaptation and threshold policy)
+  cells/             s1_offline; streaming (S2 and S4-gate are one loop, with switches for
+                     adaptation and threshold policy); s3_threshold (S3 replays S1's stored
+                     scores through the streaming threshold)
   runner.py          ExperimentPipeline: load → preprocess → fit → score → cells → evaluate → save
   cli.py, overrides.py, sweep.py     argument parsing, preset + --set resolution, the
                      seed × machine × model loop (what run.py calls)

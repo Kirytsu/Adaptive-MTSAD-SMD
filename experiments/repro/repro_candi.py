@@ -66,7 +66,10 @@ def _base(machine: str, seed: int) -> ExperimentConfig:
                                     scaler="standard"),
         # Paper over code: Adam lr 1e-3 with cosine scheduling, 30 epochs
         # (`reference/CANDI/config.py:105-107,115`; the code's own default there is 1e-4).
-        # patience=None: CANDI trains its fixed 30 epochs and keeps the last.
+        # patience=None runs the fixed 30 epochs and keeps the last. CANDI itself keeps the best
+        # validation epoch, checked every 5 (`trainer.py:56-66`), and uses a cosine schedule
+        # with warm-up that `fit_reconstruction` does not have: open divergences, see the
+        # vault ticket "Give the CANDI pretraining its schedule and best-epoch rule".
         train=TrainConfig(batch_size=BATCH, epochs=30, lr=1e-3, weight_decay=0.0, seed=seed,
                           patience=None),
         # Detrending off: the config default turns it on for the thesis grid.
