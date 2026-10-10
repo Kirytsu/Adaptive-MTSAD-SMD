@@ -12,9 +12,9 @@ def fit_gpd(peaks: np.ndarray) -> tuple[float, float]:
     """(gamma, sigma) of a generalised Pareto fitted to the excesses, by MLE.
 
     `spot.py` solves for the same maximum-likelihood estimate with Grimshaw's method, but its
-    gamma=0 candidate uses `L = n*(1+log(mean))` (`spot.py:285`), the wrong sign for the
-    exponential log-likelihood, so it wins whenever the peak mean exceeds 1/e: on GPD(-0.2)
-    data it returned gamma=0 where this fit recovers -0.21. SciPy's MLE is the correct
+    gamma=0 candidate uses `L = n*(1+log(mean))` (`spot.py:290`, repeated at 774, 1284 and
+    1774), the wrong sign for the exponential log-likelihood, so that candidate can beat the
+    true optimum: on GPD(-0.2) data it returned gamma=0 where this fit recovers -0.21. SciPy's MLE is the correct
     estimate, not a copy of that behaviour. A degenerate fit falls back to the method of
     moments.
     """
