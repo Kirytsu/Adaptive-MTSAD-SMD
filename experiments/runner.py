@@ -24,6 +24,7 @@ from tsad.utils import Logger
 
 from experiments.cells.result import CellResult, Scenario
 from experiments.cells.s1_offline import run_s1_offline
+from experiments.cells.s3_threshold import run_s3_threshold
 from experiments.cells.streaming import run_streaming
 from experiments.artifacts import ArtifactWriter
 from experiments.fitting import build_detectors, fit_detectors, score_detectors
@@ -64,8 +65,8 @@ class ExperimentPipeline:
     @property
     def stream_batch(self) -> int:
         """Windows per stream batch: the active method's own value (`tta.method`, whether or
-        not adaptation is enabled, because the batch also sets the detrender's update clock
-        and the streaming threshold's steps)."""
+        not adaptation is enabled, because the batch also sets the streaming threshold's steps
+        and, in the cells that adapt, the detrender's update clock)."""
         cfg = self.cfg
         return cfg.candi.batch_size if cfg.tta.method == "candi" else cfg.tta.batch_size
 
@@ -180,12 +181,12 @@ class ExperimentPipeline:
             results = []
             for dynamic_method in self.cfg.threshold.dynamic:
                 print(f"  [S3] Running dynamic thresholding with method: "
-                      f"{dynamic_method.upper()} (no TTA)")
-                results.extend(run_streaming(
-                    detectors, views, self.scores, self.train_s, self.alignments,
+                      f"{dynamic_method.upper()} (no TTA, on S1's stored scores)")
+                results.extend(run_s3_threshold(
+                    detectors, len(views["y_test"]), self.scores, self.train_s, self.infer_ms,
+                    streaming_policies(dynamic_method, detectors, self.scores,
+                                       self.cfg.threshold),
                     batch_size=self.stream_batch,
-                    policies=streaming_policies(dynamic_method, detectors, self.scores,
-                                                self.cfg.threshold),
                 ))
             return results
 

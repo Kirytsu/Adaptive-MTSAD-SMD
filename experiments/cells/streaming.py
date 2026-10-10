@@ -31,18 +31,26 @@ from tsad.detectors.registry import detector_input
 
 class _UpdateStats:
     """What one detector's adaptation did over the stream: time, how many points it
-    chose to update on, and how many of those were truly anomalous."""
+    chose to update on, and how many of the stream's anomalies it let the model learn from."""
 
     def __init__(self):
         self.elapsed_s = 0.0
         self.selected = 0
         self.seen = 0
         self.contaminated = 0
+        self.anomalous = 0
 
     def add(self, update_result, batch_labels: np.ndarray) -> None:
         self.elapsed_s += update_result.elapsed_s
         self.selected += int(update_result.selected_count)
         self.seen += int(update_result.total_count)
+        # Every anomaly in the batch, counted in the unit `total_count` counts in: one per
+        # window when the strategy judges windows, one per time step otherwise.
+        everything = np.asarray(batch_labels) == 1
+        if everything.ndim == 2 and len(everything) == update_result.total_count:
+            everything = everything.any(axis=1)
+        if update_result.total_count > 0:
+            self.anomalous += int(np.sum(everything))
         if update_result.selected_count > 0:
             mask = np.asarray(update_result.update_mask, dtype=bool)
             labels = np.asarray(batch_labels) == 1
@@ -54,7 +62,8 @@ class _UpdateStats:
 
     @property
     def contamination(self) -> float:
-        return self.contaminated / self.selected if self.selected > 0 else 0.0
+        """Anomalies the model was updated on, over all anomalies in the stream."""
+        return self.contaminated / self.anomalous if self.anomalous > 0 else 0.0
 
     @property
     def update_ratio(self) -> float:
@@ -141,8 +150,11 @@ def run_streaming(
             input_x = detector_input(detector, views, "test")[start:end]
 
             # The trend estimate sees the batch before the model does, as in
-            # `reference/M2N2/Exp/MLP.py:196`.
-            detector.observe(input_x)
+            # `reference/M2N2/Exp/MLP.py:196`. Detrending is part of M2N2's adaptation, so
+            # a cell that does not adapt (S3) never feeds it: its trend stays zero and the
+            # detector scores exactly as it does offline.
+            if tta_manager is not None:
+                detector.observe(input_x)
 
             t0 = time.perf_counter()
             batch_scores, batch_dims = detector.score(input_x)

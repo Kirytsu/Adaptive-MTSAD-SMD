@@ -5,8 +5,8 @@ Dataset (SMD). The question it measures is whether **streaming thresholds and te
 adaptation help each other**, or whether either alone accounts for the gain.
 
 > **Status.** Parameters, detector roster, threshold family and the four-cell design
-> described below are wired in code, not just decided — check `tsad/config.py` and
-> `tsad/configs/baseline.py` for the values currently running (the baseline preset runs
+> described below are wired in code, not just decided — `tsad/config.py` holds the values
+> currently running and `tsad/configs/baseline.py` only the scenarios and models (the baseline preset runs
 > S1 and S3; adaptation is off until `tta.enabled` is turned on). Claims about the papers
 > cite either a file under `reference/` or a paper identifier; the provenance of each
 > parameter value, and which ones are weakly sourced, is in the vault notes named at the
@@ -68,7 +68,7 @@ plus an oracle ceiling that is never compared as a peer.
 |---|---|---|
 | **Static** | P99 of validation scores | POT |
 | **Streaming** | NDT | DSPOT |
-| **Ceiling** | best-F1 oracle: F1 after point adjustment, searched over the test scores (uses test labels) | |
+| **Ceiling** | best-F1 oracle: the threshold with the best raw F1 on the test scores (CANDI's `best_f1`; uses test labels) | |
 
 - **P99** — supported upstream as `th_q99` (`reference/M2N2/Exp/Tester.py:107`).
 - **POT** — as OmniAnomaly implements it (`reference/OmniAnomaly/omni_anomaly/eval_methods.py:120`):
@@ -77,7 +77,7 @@ plus an oracle ceiling that is never compared as a peer.
   group — 0.0050, 0.0075, 0.0001 for groups 1, 2, 3 — with risk `q = 1e-3`. **Declared
   divergence:** this project uses one shared `pot_init_quantile = 0.98` (the 0.98 quantile
   is the same calibration point once its `min_extrema` negation is accounted for,
-  `tsad/thresholds/static.py`'s `PotPolicy`) and one shared `TARGET_FPR = 0.01` for every
+  `tsad/thresholds/static.py`'s `PotPolicy`) and one shared `target_fpr = 0.01` (`ThresholdConfig.target_fpr`) for every
   machine, not a per-group tuned level — the same reasoning as the TTA learning rate
   below: a per-machine-group tuned knob inside the arm being measured would confound it.
 - **DSPOT** — Siffer et al., KDD 2017. Three parameters, `DSPOT(X, n, d, q)`: calibration
@@ -89,7 +89,7 @@ plus an oracle ceiling that is never compared as a peer.
   `argmax [Δμ/μ + Δσ/σ] / (|e_a| + |E_seq|²)`; pruning at `p = 0.13`. Pruning is not
   optional — without it their precision falls from 87.5% to 48.9%.
 
-A single `TARGET_FPR = 0.01` derives the percentile and risk levels of P99, POT and DSPOT.
+A single `target_fpr = 0.01` (`ThresholdConfig.target_fpr`) derives the percentile and risk levels of P99, POT and DSPOT.
 NDT has no false-alarm parameter and is exempt by construction.
 
 ### Detectors
@@ -99,7 +99,7 @@ NDT has no false-alarm parameter and is exempt by construction.
 | Classical | PCA, 0.25 components | flattened window | `reference/CANDI/TSB-AD/TSB_AD/models/PCA.py`, value from `HP_list.py:99` |
 | Classical | Isolation Forest, 25 trees, 256 samples, 0.8 of the features | flattened window | `.../models/IForest.py`; 25 and 0.8 from `HP_list.py:97`, 256 is the library default |
 | Deep | **USAD**, latent 40, α 0.1, β 0.9 | window, **min-max** scaled | `reference/M2N2/cfgs/model/USAD.yaml` |
-| Deep | **LSTM-AE**, hidden 128 (the yaml's `latent_dim`), 3 layers, dropout 0.1 | window | `reference/M2N2/cfgs/model/LSTMEncDec.yaml` |
+| Deep | **LSTM-AE**, hidden 128 (the yaml's `latent_dim`), 1 layer (Malhotra et al.'s depth), dropout 0.1 | window | `reference/M2N2/cfgs/model/LSTMEncDec.yaml` for hidden and dropout |
 | Deep, comparison only | MLP, latent 128 | window | `reference/M2N2/models/MLP.py`, identical to CANDI's `modeling_mlp.py` |
 
 USAD and LSTM-AE are the detectors the thesis adapts, under both M2N2 and CANDI. MLP is the
@@ -133,7 +133,7 @@ M2N2 ships no classical baseline at all.
 ### Evaluation
 
 AUPRC and AUROC rank detectors, since they need no threshold. Point-wise F1, precision,
-recall, event recall and detection delay at `TARGET_FPR` judge the system, which is where
+recall, event recall and detection delay at `target_fpr` judge the system, which is where
 the thresholding contribution appears. F1-PA appears in one comparability table with a
 caveat citing Kim et al. (arXiv:2109.05257), who show a random score reaches
 state-of-the-art under point adjustment. The evaluation unit is the timestep.
@@ -153,12 +153,12 @@ sources are reconciled by reasoning from all of them.
 | Parameter | M2N2 | CANDI | Chosen | Why |
 |---|---|---|---|---|
 | window | 5 on SMD (12 is a default never run on SMD) | 10 | 10 | CANDI's SMD value; M2N2's 5 is paired with a latent of 16 |
-| stride train / test | 5 / 5 on SMD | 1 / 1 | 1 / 10 | overlap helps training; non-overlapping test windows score each timestep exactly once |
-| train batch / epochs | 64 / 10 | 256 / 30 | 64 / 10 | matched pair; 256 only works with cosine scheduling and warmup |
-| train optimizer | Adam 1e-3, wd 0 | Adam 1e-4, wd 1e-4 | Adam 1e-3, wd 0 | matches the batch and epoch choice |
-| TTA batch | 1 | 256 | 1 | monitoring decides per arriving window |
+| stride train / test | 5 / 5 on SMD | 1 / 1 | 1 / 1 | overlap gives more training windows; test windows overlap and each is scored on its last row (OmniAnomaly's protocol), so every row from the `window`-th on has one score. The M2N2 reproduction preset keeps its tiled stride |
+| train batch / epochs | 64 / 10 | 256 / 30 | 256 / 30, early stopping | CANDI's pair; training loss is still falling at epoch 10. Early stopping on the calibration tail (patience 5, minimum improvement 1e-4) keeps the best epoch; USAD ignores it and trains all epochs |
+| train optimizer | Adam 1e-3, wd 0 | Adam 1e-4, wd 1e-4 | Adam 1e-3, wd 0 | M2N2's, kept |
+| TTA batch | 1 | 256 | M2N2 1, CANDI 256 | each method's own; at batch 256 M2N2 keeps almost none of its gain (vault check, one seed) |
 | TTA optimizer | plain SGD, 1 step per batch | SGD, momentum 0.9, Nesterov | each keeps its own | method knob |
-| TTA learning rate | 1e-3 yaml default (SWaT); 0.05–0.1 per SMD machine, grid-searched on test F1 | 0.01 from TSB-AD's `Optimal_Multi_algo_HP_dict` (`HP_list.py:122`), a tuned table; its own config says 1e-4; its scripts use 0.001–0.1 per machine and α | M2N2 1e-3, CANDI 0.01 | provisional: neither value is untuned in the strict sense, and neither source covers USAD or LSTM-AE; the final values are set in the next effort |
+| TTA learning rate | 1e-3 yaml default (SWaT); 0.05–0.1 per SMD machine, grid-searched on test F1 | 0.01 from TSB-AD's `Optimal_Multi_algo_HP_dict` (`HP_list.py:122`), a tuned table; its own config says 1e-4; its scripts use 0.001–0.1 per machine and α | 0.01 for both | provisional: plain SGD at test time needs a larger value than Adam's 1e-3 at training for the same step (reasoning, not measured); inside M2N2's cross-dataset range, equal to CANDI's. Neither source covers USAD or LSTM-AE. Revisited under stride 1, with `gamma` 0.99 and the CANDI values |
 | CANDI steps / gating / α | — | 5 / 0.5 from the same TSB-AD table (`HP_list.py:122`); α ∈ {0.5, 1, 5} | 5 / 0.5 / 5 | provisional; the paper presents the method at α = 5 |
 | SANA | — | `TCN_iTrans` (temporal convolution + inter-variable attention) | `TCN_iTrans` | what the paper describes |
 | scaler | std | standard | standard, **min-max for USAD** | scaling is part of USAD's design |
@@ -172,7 +172,7 @@ measured would confound it. Where a paper and its code disagree, the paper is fo
 
 The threshold family is this project's own. Several shared values have no single upstream
 source: `pot_init_quantile` 0.98 and `target_fpr` 0.01 are this project's choices,
-LSTM-AE's layers and dropout come from M2N2's model file rather than the LSTM-AE paper,
+LSTM-AE's hidden size and dropout come from M2N2's model file rather than the LSTM-AE paper,
 and USAD's latent size 40 is the yaml default (M2N2's own SMD scripts use 38,
 `reference/M2N2/scripts/baselines/test/USAD.sh:8`).
 The vault's *Provenance of M2N2 and CANDI parameters* and *Provenance of detector and
@@ -202,7 +202,7 @@ path or bad value stops the run before it starts (`tsad/overrides.py`).
 `tsad/configs/`; CLI flags override a preset through `dataclasses.replace`. There are no
 environment variables and no JSON configuration.
 
-Results land in `runs/<dataset>/<machine>/<models>/[<tta>]/metrics.csv` with per-scenario
+Results land in `runs/<dataset>/<machine>/<models>/[<tta>]/[detrend]/metrics.csv` (the `detrend` folder is there when `tta.detrend` is on) with per-scenario
 artifact folders beside it.
 
 ---
@@ -223,7 +223,7 @@ tsad/              library — knows nothing about the scenarios
   reporting/         figure builders, result tables, cross-machine aggregation
 experiments/       composition — the only place S1…S4 exist
   cells/             s1_offline, and streaming (S2, S3 and S4-gate are one loop, with
-                     switches for adaptation, threshold policy and gate)
+                     switches for adaptation and threshold policy)
   runner.py          ExperimentPipeline: load → preprocess → fit → score → cells → evaluate → save
   cli.py, overrides.py, sweep.py     argument parsing, preset + --set resolution, the
                      seed × machine × model loop (what run.py calls)

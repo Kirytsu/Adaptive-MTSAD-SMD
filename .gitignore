@@ -8,6 +8,9 @@ __pycache__/
 /data/
 /runs/
 
+# Scratch space for temporary files, e.g. for debugging or testing
+/scratch/
+
 # Local snapshots from before the repo used git
 /experiment_backup_*/
 /runs_archive_*/

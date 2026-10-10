@@ -98,6 +98,8 @@ class TTAConfig:
     # M2N2's test-time normalization. Switchable independently of `enabled`, because the
     # ablation that motivates it is the 2x2 of detrend against adaptation.
     # On for the thesis grid: M2N2 Table 3 shows adaptation without it collapses.
+    # Only the cells that adapt feed it (S2, S4-gate); S3 streams a threshold over frozen
+    # weights and scores the stream exactly as S1 does.
     detrend: bool = True
     gamma: float = 0.99         # M2N2 cfgs/test_defaults.yaml
 
