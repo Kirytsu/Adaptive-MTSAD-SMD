@@ -121,6 +121,7 @@ class CandiConfig:
     # lr, steps, gating_init: TSB-AD's tuned entry for CANDI (`reference/CANDI/TSB-AD/TSB_AD/HP_list.py:122`);
     # anomaly_ratio 5 is the paper's alpha. SGD, momentum 0.9, Nesterov (`reference/CANDI/config.py:91-95`).
     lr: float = 0.01
+    weight_decay: float = 1e-4    # `reference/CANDI/config.py:91-96`; the paper supplement agrees
     min_samples: int = 16         # buffer before an update runs
     steps: int = 5                # optimizer steps per update
     gating_init: float = 0.5      # SANA's initial gate

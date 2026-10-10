@@ -1,4 +1,4 @@
-"""NDT: nonparametric dynamic thresholding, ported completely from Hundman et al.'s own
+"""NDT: nonparametric dynamic thresholding, ported from Hundman et al.'s own
 code (`github.com/khundman/telemanom`, `telemanom/errors.py`), not just their paper's
 prose — the two disagree in places, and the reference's own code wins by this project's
 standing rule (`2026-09-23-the-paper-is-the-truth-over-the-implementation` applies to a
@@ -42,7 +42,7 @@ class NdtPolicy(ThresholdPolicy):
     reference code does when no candidate survives the guardrails — which is not the
     same number the paper's prose states (z up to 10.0); the code is what is ported here.
     A flagged point is padded by `cfg.ndt_error_buffer` positions each side before it
-    becomes part of the final prediction, and the whole pipeline runs a second time on
+    becomes part of the final prediction (in `finalize`), and the whole pipeline runs a second time on
     the error reflected around its own window mean, so a sustained *drop* is caught too.
     Pruning (`cfg.ndt_pruning`) then reclassifies every anomalous sequence whose maximum
     is not far enough below its predecessor's; Hundman reports precision falling from
@@ -72,6 +72,7 @@ class NdtPolicy(ThresholdPolicy):
         self._s = 0.0
         self._d = 0.0
         self._stream: list[float] = []          # smoothed values seen, for pruning
+        self._trace_eps: list[float] = []       # epsilon in force at each point
         self._trace_inv: list[float] = []       # epsilon_inv in force at each point
         self._trace_mean: list[float] = []      # window mean in force at each point
         self._since_search = 0
@@ -93,6 +94,7 @@ class NdtPolicy(ThresholdPolicy):
         smoothed = np.fromiter((self._ewma_step(v) for v in val), dtype=np.float64, count=len(val))
         self._buffer = deque(smoothed[-self.window:], maxlen=self.window)
         self._stream = []
+        self._trace_eps = []
         self._trace_inv = []
         self._trace_mean = []
         self._since_search = 0
@@ -120,7 +122,7 @@ class NdtPolicy(ThresholdPolicy):
                 continue
             mask = _padded_mask(above_idx, self.error_buffer - 1, n)
             n_above = int(mask.sum())
-            below = errors[~mask]
+            below = errors[errors < candidate]   # `errors.py:288`: the errors under epsilon
             if below.size == 0:
                 continue
             n_seq = len(get_anomaly_segments(mask))
@@ -143,14 +145,17 @@ class NdtPolicy(ThresholdPolicy):
             self.epsilon, self.epsilon_inv = self._search_both()
             self._since_search = 0
         self._current = self.epsilon
+        self._trace_eps.append(self.epsilon)
         self._trace_inv.append(self.epsilon_inv)
         self._trace_mean.append(self._window_mean)
         return self.epsilon
 
     def predict(self, scores) -> tuple[np.ndarray, np.ndarray]:
         """NDT judges the smoothed error, not the raw score, in both directions
-        (`errors.py`'s `e_s`/`e_s_inv`), and pads a flagged point by the error buffer
-        before it counts as part of the output (`errors.py:347-353`)."""
+        (`errors.py`'s `e_s`/`e_s_inv`). The mask is the point-wise exceedance under the
+        threshold in force — what a TTA gate can act on as the stream arrives. The error
+        buffer is applied in `finalize`, so the reported prediction cannot depend on how
+        the caller chops the stream (a TTA batch of 1 for M2N2, 256 for CANDI)."""
         scores = np.asarray(scores, dtype=np.float64).ravel()
         start = len(self._stream)
         trace = np.fromiter((self.update(s) for s in scores), dtype=np.float64, count=len(scores))
@@ -158,24 +163,39 @@ class NdtPolicy(ThresholdPolicy):
         trace_inv = np.asarray(self._trace_inv[start:], dtype=np.float64)
         means = np.asarray(self._trace_mean[start:], dtype=np.float64)
         inv_smoothed = means + (means - smoothed)
-
-        n = len(smoothed)
-        above = np.flatnonzero(smoothed >= trace)
-        above_inv = np.flatnonzero(inv_smoothed >= trace_inv)
-        mask = _padded_mask(above, self.error_buffer, n) | _padded_mask(above_inv, self.error_buffer, n)
+        mask = (smoothed >= trace) | (inv_smoothed >= trace_inv)
         return mask.astype(np.int32), trace
 
     def finalize(self, scores, predictions) -> np.ndarray:
-        """Prune the weak sequences, over the whole stream rather than a batch of it.
+        """Pad, then prune, over the whole stream.
 
-        `telemanom` prunes each direction separately before uniting them
-        (`errors.py:141-148`); this prunes the already-united mask once instead — a
-        documented simplification, not a divergence anyone needs to guess at."""
-        predictions = np.asarray(predictions, dtype=np.int32)
+        Padding follows `telemanom`'s batch cadence (`errors.py:347-353`): at the end of each
+        `ndt_batch_size` batch, every point of the window up to that batch end is compared
+        with the threshold now in force, flagged points are padded `error_buffer` positions
+        each side with the padding clipped at the batch end, and only the batch's own points
+        are kept. An exceedance in an earlier batch can therefore pad into this one; a later
+        batch's cannot reach back.
+
+        Pruning is one pass over the united mask, where `telemanom` prunes each direction
+        separately before uniting them (`errors.py:141-148`) — a documented simplification."""
+        n = len(predictions)
+        smoothed = np.asarray(self._stream[-n:], dtype=np.float64)
+        eps = np.asarray(self._trace_eps[-n:], dtype=np.float64)
+        eps_inv = np.asarray(self._trace_inv[-n:], dtype=np.float64)
+        means = np.asarray(self._trace_mean[-n:], dtype=np.float64)
+
+        padded = np.zeros(n, dtype=bool)
+        for a in range(0, n, self.batch_size):
+            b = min(a + self.batch_size, n)
+            lo = max(0, a - self.error_buffer)
+            window = smoothed[lo:b]
+            m = means[b - 1]
+            hit = np.flatnonzero((window >= eps[b - 1]) | (m + (m - window) >= eps_inv[b - 1]))
+            padded[a:b] = _padded_mask(hit, self.error_buffer, b - lo)[a - lo:]
+        padded = padded.astype(np.int32)
         if not self.prune:
-            return predictions
-        smoothed = np.asarray(self._stream[-len(predictions):], dtype=np.float64)
-        return prune_sequences(smoothed, predictions, self.pruning)
+            return padded
+        return prune_sequences(smoothed, padded, self.pruning)
 
 
 def _padded_mask(indices: np.ndarray, half_width: int, n: int) -> np.ndarray:

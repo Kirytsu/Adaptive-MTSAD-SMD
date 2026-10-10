@@ -23,8 +23,9 @@ class DspotPolicy(ThresholdPolicy):
 
     Three divergences from the reference, all deliberate:
 
-    - The GPD is fitted by SciPy's numerical MLE rather than Grimshaw's solver. Same
-      estimator, different root finder.
+    - The GPD is fitted by SciPy's numerical MLE rather than Grimshaw's solver. The same
+      estimator in intent, but `spot.py:285` has a sign error in its gamma=0 candidate that
+      makes it pick gamma=0 on heavy-tailed peaks (see `gpd.fit_gpd`); this is the correct fit.
     - The threshold recorded for a step is the one its alarm decision used; `spot.py`
       records the value *after* a refit, so its own trace does not reproduce its alarms.
     - Alarms feed neither the fit nor the drift window, matching `run(with_alarm=True)`.

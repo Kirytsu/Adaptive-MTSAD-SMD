@@ -8,7 +8,7 @@ and TTA code below is identical for both.
 
 Architecture (`reference/M2N2/models/LSTMEncDec.py`), LSTM case:
   Encoder: LSTM(n_feat → hidden), num_layers=3, dropout=0.1
-  Decoder: LSTM(n_feat → hidden), num_layers=3, fed its own previous output
+  Decoder: LSTM(n_feat → hidden), same num_layers, fed its own previous output
   Output:  Linear(hidden → n_feat), the sequence reversed before it is returned
 GRU swaps the recurrent layer only — same autoregressive zero-start decoder, same
 reversed-sequence output. Not a port of any paper for the GRU case (M2N2 ships no GRU
@@ -22,7 +22,8 @@ Scoring (Malhotra et al. 2016, Sec 2.2 — paper over M2N2's own port):
      divergence from its own cited method this project doesn't follow.
   2. After training, compute mu and Sigma of per-point |error| on the held-out validation
      split (Malhotra's v_N1; M2N2 uses the training set — also not followed, same reason).
-  3. At inference, anomaly score = Mahalanobis distance: (e-μ)ᵀ Σ⁻¹ (e-μ)
+  3. At inference, anomaly score = Mahalanobis distance: (e-μ)ᵀ Σ⁻¹ (e-μ), the full quadratic
+     form (M2N2's `Exp/LSTMEncDec.py:141` keeps only Σ⁻¹'s diagonal — also not followed)
   4. This accounts for correlated multi-variate reconstruction errors.
 
 TTA Update (M2N2's online loop, `reference/M2N2/Exp/MLP.py:183-217`, applied here;
@@ -140,7 +141,10 @@ class RecurrentAEDetector(Detector):
         Returns: (N,) scores
         """
         r = err_np - self.error_mu                              # (N, C)
-        return np.einsum("NC,CC,NC->N", r, self.error_ic, r)   # (N,)
+        # Full quadratic form, with Sigma^-1's cross-feature terms. M2N2's own
+        # `Exp/LSTMEncDec.py:141` writes "TC,CC,TC->T", which keeps only the diagonal; Malhotra's
+        # definition (paper over code) is r' Sigma^-1 r.
+        return np.einsum("NC,CD,ND->N", r, self.error_ic, r)   # (N,)
 
     # ------------------------------------------------------------------
     # Scoring API

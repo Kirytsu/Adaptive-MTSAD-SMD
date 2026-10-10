@@ -197,7 +197,8 @@ class CANDIStrategy(TTAStrategy):
     def optimizer_for(self, detector):
         """SGD with momentum and Nesterov, over whatever is still trainable.
 
-        `reference/CANDI/config.py`: momentum 0.9, Nesterov — both applied below. The
+        `reference/CANDI/config.py`: momentum 0.9, Nesterov, weight decay 1e-4 — all applied
+        below (`cfg.weight_decay`, `models/optimizer.py:9-16`). The
         config also declares `GRADIENT_CLIP=True, GRADIENT_CLIP_NORM=0.5`, but CANDI's own
         adapter (`tta/candi/adapter_candi.py`) never calls `clip_grad_norm_` — grepping the
         whole reference tree, that function is used exactly once, in an unrelated TSB-AD
@@ -214,6 +215,7 @@ class CANDIStrategy(TTAStrategy):
             params = [p for p in detector.trainable_parameters() if p.requires_grad]
             self._optimizers[name] = torch.optim.SGD(
                 params, lr=self.lr, momentum=0.9, nesterov=True,
+                weight_decay=self.cfg.weight_decay,
             )
         return self._optimizers[name]
 

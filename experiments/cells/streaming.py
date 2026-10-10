@@ -31,7 +31,8 @@ from tsad.detectors.registry import detector_input
 
 class _UpdateStats:
     """What one detector's adaptation did over the stream: time, how many points it
-    chose to update on, and how many of the stream's anomalies it let the model learn from."""
+    chose to update on, how many of those were anomalous, and how many of the stream's
+    anomalies it let the model learn from."""
 
     def __init__(self):
         self.elapsed_s = 0.0
@@ -62,7 +63,12 @@ class _UpdateStats:
 
     @property
     def contamination(self) -> float:
-        """Anomalies the model was updated on, over all anomalies in the stream."""
+        """Share of the selected updates that were anomalous (the `TTA_Contamination` column)."""
+        return self.contaminated / self.selected if self.selected > 0 else 0.0
+
+    @property
+    def anomalies_admitted(self) -> float:
+        """Share of the stream's anomalies the model was updated on."""
         return self.contaminated / self.anomalous if self.anomalous > 0 else 0.0
 
     @property
@@ -209,7 +215,8 @@ def run_streaming(
         line = f"  - [{name}] {tag}"
         if tta_manager is not None:
             line += (f" Update_Ratio={model_stats.update_ratio:.2%}"
-                     f" | TTA_Contamination={model_stats.contamination:.2%}")
+                     f" | TTA_Contamination={model_stats.contamination:.2%}"
+                      f" | Anomalies_Admitted={model_stats.anomalies_admitted:.2%}")
         if policies is not None:
             final_ths = np.concatenate(streaming_ths[name])
             final_preds = policies[name].finalize(

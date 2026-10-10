@@ -150,14 +150,17 @@ class ExperimentPipeline:
     # ------------------------------------------------------------------
     # Scenarios
     # ------------------------------------------------------------------
+    def _fresh_start(self, detectors) -> None:
+        """Every stream starts from the fitted model, never from another cell's adaptation."""
+        for detector in detectors:
+            detector.restore()
+        self.tta_manager.reset()
+
     def _run_scenario(self, scenario_name: str, detectors) -> list[CellResult]:
         scenario = Scenario.parse(scenario_name)
         views = self.views
 
-        # Every cell starts from the fitted model, never from another cell's adaptation.
-        for detector in detectors:
-            detector.restore()
-        self.tta_manager.reset()
+        self._fresh_start(detectors)
 
         if scenario is Scenario.S1:
             return run_s1_offline(detectors, self.scores, self.train_s, self.infer_ms)
@@ -198,6 +201,9 @@ class ExperimentPipeline:
             results = []
             for dynamic_method in self.cfg.threshold.dynamic:
                 print(f"  [S4-GATE] TTA + Dynamic threshold ({dynamic_method.upper()})")
+                # Each threshold adapts the model under its own gate, so each stream starts
+                # from the fitted model (`reference/M2N2/Exp/MLP.py:174` reloads per online run).
+                self._fresh_start(adaptive)
                 results.extend(run_streaming(
                     adaptive, views, self.scores, self.train_s, self.alignments,
                     batch_size=self.stream_batch,
