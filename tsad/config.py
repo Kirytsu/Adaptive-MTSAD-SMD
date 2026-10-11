@@ -77,6 +77,17 @@ class TrainConfig:
     lr: float = 1e-3
     weight_decay: float = 0.0   # M2N2 sets L2_reg: 0
     seed: int = 2023            # the first of 2023/2024/2025
+    # CANDI's pretraining recipe, off by default (the thesis grid trains with AdamW at a flat lr).
+    # "adam" is `torch.optim.Adam`, whose weight decay is L2 added to the gradient, where AdamW
+    # decouples it (`reference/CANDI/models/optimizer.py:17-22`).
+    optimizer: Literal["adamw", "adam"] = "adamw"
+    # "candi": per iteration, a linear warm-up from 1e-4 to `lr` over 5 epochs, then a cosine
+    # to 0 at `epochs` (`reference/CANDI/utils/lr_policy.py`, `config.py:112-116`).
+    lr_schedule: Literal["flat", "candi"] = "flat"
+    # Check the tail's reconstruction MSE every `best_every` epochs and at the last epoch, keep
+    # the best (strictly lower) checkpoint and never stop early: CANDI's rule
+    # (`trainer.py:56-66,225-226`, `EVAL_PERIOD` 5). Takes the place of `patience`.
+    best_every: int | None = None
 
 
 @dataclass(frozen=True)

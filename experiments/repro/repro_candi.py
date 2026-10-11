@@ -59,22 +59,24 @@ PAPER_TABLE2_ALPHA5 = {
 }
 
 
-def _base(machine: str, seed: int) -> ExperimentConfig:
+def _base(machine: str, seed: int, alpha: float) -> ExperimentConfig:
     return ExperimentConfig(
         data=DataConfig(dataset="SMD", machines=[machine]),
         preprocess=PreprocessConfig(window=WINDOW, stride_train=STRIDE, stride_test=STRIDE,
                                     scaler="standard"),
-        # Paper over code: Adam lr 1e-3 with cosine scheduling, 30 epochs
-        # (`reference/CANDI/config.py:105-107,115`; the code's own default there is 1e-4).
-        # patience=None runs the fixed 30 epochs and keeps the last. CANDI itself keeps the best
-        # validation epoch, checked every 5 (`trainer.py:56-66`), and uses a cosine schedule
-        # with warm-up that `fit_reconstruction` does not have: open divergences, see the
-        # vault ticket "Give the CANDI pretraining its schedule and best-epoch rule".
-        train=TrainConfig(batch_size=BATCH, epochs=30, lr=1e-3, weight_decay=0.0, seed=seed,
-                          patience=None),
+        # The paper states Adam, lr 1e-3, a cosine schedule and 30 epochs; the code's own default lr
+        # is 1e-4 (`reference/CANDI/config.py:105-116`), so the paper wins. Where the paper is
+        # silent the code decides: L2 weight decay 1e-4 inside Adam (`models/optimizer.py:17-22`),
+        # a 5-epoch warm-up from 1e-4, and the best validation epoch of those checked every 5
+        # (`trainer.py:56-66`). The checkpoints CANDI ships were trained at 1e-4, so they are not
+        # this recipe's target.
+        train=TrainConfig(batch_size=BATCH, epochs=30, lr=1e-3, weight_decay=1e-4, seed=seed,
+                          patience=None, optimizer="adam", lr_schedule="candi", best_every=5),
         # Detrending off: the config default turns it on for the thesis grid.
         tta=TTAConfig(method="candi", enabled=False, detrend=False),
-        threshold=ThresholdConfig(static=["quantile"], dynamic=[]),
+        # F1 is taken at `np.percentile(val_scores, 100 - alpha)` (`reference/CANDI/threshold.py:32`);
+        # the quantile policy reads `1 - target_fpr`.
+        threshold=ThresholdConfig(static=["quantile"], dynamic=[], target_fpr=alpha / 100),
         scenarios=["s1"],
         # `score_protocol="candi"`: one score per window (`reference/CANDI/models/mlp/
         # modeling_mlp.py:46`), evaluated at CANDI's own stride=1 rather than expanded to
@@ -91,7 +93,7 @@ def build(machine: str, alpha: float, seed: int = 0, use_fpm: bool = True,
     import dataclasses
 
     tuned = _TUNED[(machine, alpha)]
-    cfg = _base(machine, seed)
+    cfg = _base(machine, seed, alpha)
     return dataclasses.replace(
         cfg,
         tta=TTAConfig(method="candi", enabled=True, lr=tuned["lr"], detrend=False),
@@ -102,9 +104,10 @@ def build(machine: str, alpha: float, seed: int = 0, use_fpm: bool = True,
     )
 
 
-def build_pretrained(machine: str, seed: int = 0) -> ExperimentConfig:
-    """S1 only, no adaptation — Table 1's "Pretrained" column."""
-    return _base(machine, seed)
+def build_pretrained(machine: str, seed: int = 0, alpha: float = 5.0) -> ExperimentConfig:
+    """S1 only, no adaptation — Table 1's "Pretrained" column at `alpha` (its AUROC and AUPRC do
+    not depend on it; F1 does)."""
+    return _base(machine, seed, alpha)
 
 
 cfg = build("2-1", 5.0)

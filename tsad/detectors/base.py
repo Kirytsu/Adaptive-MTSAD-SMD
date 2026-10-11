@@ -79,6 +79,33 @@ class EarlyStopping:
             model.load_state_dict(self._state)
 
 
+CANDI_WARMUP_EPOCHS, CANDI_WARMUP_START_LR = 5, 1e-4   # `reference/CANDI/config.py:115-116`
+
+
+def candi_lr(epoch: float, base_lr: float, max_epoch: int) -> float:
+    """CANDI's learning rate at a fractional epoch (`reference/CANDI/utils/lr_policy.py`):
+    cosine from `base_lr` at the end of the warm-up to 0 at `max_epoch`, replaced during the
+    first `CANDI_WARMUP_EPOCHS` by a line from `CANDI_WARMUP_START_LR` to `base_lr`."""
+    import math
+    offset = CANDI_WARMUP_EPOCHS
+
+    def cosine(e):
+        return base_lr * (math.cos(math.pi * (e - offset) / (max_epoch - offset)) + 1.0) * 0.5
+
+    if epoch < CANDI_WARMUP_EPOCHS:
+        slope = (cosine(CANDI_WARMUP_EPOCHS) - CANDI_WARMUP_START_LR) / CANDI_WARMUP_EPOCHS
+        return epoch * slope + CANDI_WARMUP_START_LR
+    return cosine(epoch)
+
+
+def make_optimizer(params, train: TrainConfig, optimizer_cls=None):
+    """The fit loop's optimizer: `optimizer_cls` when a detector insists on one, otherwise
+    what `train.optimizer` names, at `train.lr` and `train.weight_decay`."""
+    import torch.optim as optim
+    cls = optimizer_cls or (optim.Adam if train.optimizer == "adam" else optim.AdamW)
+    return cls(params, lr=train.lr, weight_decay=train.weight_decay)
+
+
 class Detector(abc.ABC):
     """
     Base class for all detectors.
@@ -276,6 +303,8 @@ class Detector(abc.ABC):
     def _start_early_stopping(self, x_val, log_tag: str) -> Optional[EarlyStopping]:
         """The stopper for this fit, or None (and one line saying so) when `x_val` is
         missing or `train.patience` is None."""
+        if x_val is not None and self.train.best_every is not None:
+            return EarlyStopping(patience=self.train.epochs + 1, min_delta=0.0)   # never stops
         if x_val is None or self.train.patience is None:
             print(f"    [{log_tag}] Early stopping off: {self.train.epochs} epochs, last epoch kept")
             return None
@@ -308,12 +337,13 @@ class Detector(abc.ABC):
         optimizer over `self.model_obj` at `self.train`'s lr/weight_decay, shuffled
         batches of `self.train.batch_size`, plain MSE between `self._reconstruct(b)` and
         `b`, printed every ~1/5 epochs. With `x_val` and `train.patience` it stops early on
-        the tail's reconstruction MSE and keeps the best epoch. USAD's two-decoder
+        the tail's reconstruction MSE and keeps the best epoch; with `train.best_every` it
+        checks the tail at that cadence, never stops early, and keeps the best checkpoint.
+        `train.lr_schedule` and `train.optimizer` select CANDI's recipe. USAD's two-decoder
         adversarial loop does not fit this shape and keeps its own.
         """
         import torch
         import torch.nn.functional as F
-        import torch.optim as optim
         from torch.utils.data import DataLoader, TensorDataset
         from tsad.config import DEVICE
 
@@ -322,9 +352,7 @@ class Detector(abc.ABC):
         self.build_detrender(D)
 
         epochs, batch_size = self.train.epochs, self.train.batch_size
-        cls = optimizer_cls or optim.AdamW
-        optimizer = cls(self.model_obj.parameters(), lr=self.train.lr,
-                         weight_decay=self.train.weight_decay)
+        optimizer = make_optimizer(self.model_obj.parameters(), self.train, optimizer_cls)
 
         x = torch.from_numpy(x_train_seq.astype(np.float32))
         loader = DataLoader(TensorDataset(x), batch_size=batch_size, shuffle=True)
@@ -333,7 +361,11 @@ class Detector(abc.ABC):
         for epoch in range(1, epochs + 1):
             self.model_obj.train()
             total = 0.0
-            for (b,) in loader:
+            for step, (b,) in enumerate(loader, start=1):
+                if self.train.lr_schedule == "candi":
+                    lr = candi_lr(epoch - 1 + step / len(loader), self.train.lr, epochs)
+                    for group in optimizer.param_groups:
+                        group["lr"] = lr
                 b = b.to(DEVICE)
                 optimizer.zero_grad()
                 loss = F.mse_loss(self._reconstruct(b), b)
@@ -341,7 +373,8 @@ class Detector(abc.ABC):
                 optimizer.step()
                 total += loss.item()
             val_log, stop = "", False
-            if stopper is not None:
+            checked = self.train.best_every is None or epoch % self.train.best_every == 0 or epoch == epochs
+            if stopper is not None and checked:
                 val = self._validation_mse(x_val, self._reconstruct)
                 stop = stopper.step(epoch, val, self.model_obj)
                 val_log = f" | Val: {val:.6f}"
