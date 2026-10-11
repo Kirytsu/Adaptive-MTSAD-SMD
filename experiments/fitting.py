@@ -77,7 +77,7 @@ def score_detectors(detectors, views: dict, cfg: ExperimentConfig, alignments: d
             "dim_test": flatten_dims(test_dim),
         }
         gate = calibrate_gate(detector, x_val, cap_scores(np.asarray(val_score, dtype=np.float32)),
-                              cfg.threshold)
+                              cfg.threshold, cfg.tta)
         if gate is not None:
             calibration[name] = gate
 

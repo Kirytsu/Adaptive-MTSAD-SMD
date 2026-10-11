@@ -110,4 +110,25 @@ def build_pretrained(machine: str, seed: int = 0, alpha: float = 5.0) -> Experim
     return _base(machine, seed, alpha)
 
 
+# The CANDI paper grid-searched M2N2's learning rate and gamma and does not name the winners
+# (the repo ships no M2N2 script); these are the grid it states.
+M2N2_LRS = (0.001, 0.003, 0.01, 0.03, 0.1)
+M2N2_GAMMAS = (0.9, 0.99, 0.999, 0.9999)
+
+
+def build_m2n2(machine: str, alpha: float, lr: float, gamma: float, seed: int = 0) -> ExperimentConfig:
+    """Table 1's M2N2 column: M2N2's loss, gate and trend estimate run inside CANDI's pipeline
+    (`TTAConfig(protocol="candi")`: momentum SGD, a gate at the alpha percentile of the validation
+    window means, a batch scored before it is observed), 256 windows per step at stride 1, one
+    step per batch (`reference/CANDI/tta/adapter.py`, `construct_adapter`)."""
+    import dataclasses
+
+    return dataclasses.replace(
+        _base(machine, seed, alpha),
+        tta=TTAConfig(method="m2n2", enabled=True, protocol="candi", lr=lr, gamma=gamma,
+                      detrend=True, batch_size=BATCH),
+        scenarios=["s1", "s2"],
+    )
+
+
 cfg = build("2-1", 5.0)

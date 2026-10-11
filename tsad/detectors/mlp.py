@@ -116,10 +116,6 @@ class MLPDetector(Detector):
         """`A = E.mean(dim=2)`, shape (B, W)."""
         return ((x - self._reconstruct(x)) ** 2).mean(dim=2)
 
-    def _window_errors(self, x: torch.Tensor) -> torch.Tensor:
-        """CANDI's own score: mean over time too, shape (B,) — one value per window."""
-        return self._point_errors(x).mean(dim=1)
-
     # ------------------------------------------------------------------
     # Training
     # ------------------------------------------------------------------
@@ -144,9 +140,11 @@ class MLPDetector(Detector):
 
     @torch.no_grad()
     def point_scores(self, x_seq: np.ndarray) -> np.ndarray:
+        """Per timestep under either protocol: the gate of M2N2, including the CANDI paper's
+        baseline of it, compares per-timestep errors (`reference/CANDI/tta/m2n2/
+        adapter_m2n2.py:26-27`), and CANDI's strategy takes the window mean itself."""
         self.model_obj.eval()
-        errors = self._window_errors if self._score_protocol == "candi" else self._point_errors
-        return self.batched(x_seq, lambda b: errors(b).cpu().numpy())
+        return self.batched(x_seq, lambda b: self._point_errors(b).cpu().numpy())
 
     # ------------------------------------------------------------------
     # TTA update — `reference/M2N2/Exp/MLP.py:212-217`

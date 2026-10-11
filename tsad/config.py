@@ -115,6 +115,13 @@ class TTAConfig:
     # weights and scores the stream exactly as S1 does.
     detrend: bool = True
     gamma: float = 0.99         # M2N2 cfgs/test_defaults.yaml
+    # "m2n2": M2N2's own online loop. "candi": M2N2's loss, gate and trend estimate as the
+    # CANDI paper re-ran them inside its pipeline, for the reproduction only: SGD with momentum
+    # 0.9, Nesterov and `CandiConfig.weight_decay` (`reference/CANDI/config.py:90-98`); a gate at
+    # the alpha percentile of the validation window-mean scores, applied to per-timestep errors
+    # (`threshold.py:32`, `tta/m2n2/adapter_m2n2.py:26-27`); and a batch scored before its
+    # statistics enter the trend estimate (`predictor.py:78-84`).
+    protocol: Literal["m2n2", "candi"] = "m2n2"
 
 
 @dataclass(frozen=True)

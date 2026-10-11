@@ -162,8 +162,9 @@ def run_streaming(
             # The trend estimate sees the batch before the model does, as in
             # `reference/M2N2/Exp/MLP.py:196`. Detrending is part of M2N2's adaptation, so
             # a cell that does not adapt (S3) never feeds it: its trend stays zero and the
-            # detector scores exactly as it does offline.
-            if tta_manager is not None:
+            # detector scores exactly as it does offline. Under `tta.protocol="candi"` the batch
+            # is scored first and observed just before its update (`predictor.py:78-84`).
+            if tta_manager is not None and not tta_manager.observe_after_score:
                 detector.observe(input_x)
 
             t0 = time.perf_counter()
@@ -198,6 +199,8 @@ def run_streaming(
                 normal = (np.asarray(batch_preds).reshape(-1) == 0)
                 external_mask = np.broadcast_to(
                     normal.reshape(len(input_x), -1), (len(input_x), window)).copy()
+            if tta_manager.observe_after_score:
+                detector.observe(input_x)
             update_result = tta_manager.update(
                 detector, input_x, cap_scores(detector.point_scores(input_x)), external_mask=external_mask
             )

@@ -31,10 +31,12 @@ class TTAStrategy(abc.ABC):
     """
 
     def __init__(self, calibration_scores: np.ndarray, threshold: float = None,
-                 lr: float = 0.001, **kwargs):
+                 lr: float = 0.001, momentum: float = 0.0, nesterov: bool = False,
+                 weight_decay: float = 0.0, **kwargs):
         self.calibration_scores = np.asarray(calibration_scores, dtype=np.float32).ravel()
         self.threshold = threshold
         self.lr = lr
+        self.momentum, self.nesterov, self.weight_decay = momentum, nesterov, weight_decay
         self._optimizers: Dict[str, object] = {}
 
     @abc.abstractmethod
@@ -81,10 +83,12 @@ class TTAStrategy(abc.ABC):
         return None
 
     def optimizer_for(self, detector):
-        """One cached plain-SGD optimizer per detector, stepped once per batch.
+        """One cached SGD optimizer per detector, stepped once per batch.
 
         M2N2 adapts with `torch.optim.SGD(params, lr=ttlr)`
-        (`reference/M2N2/Exp/MLP.py:184`). Adam was used here before; it carries per-
+        (`reference/M2N2/Exp/MLP.py:184`): plain, which is what momentum 0, no Nesterov and no
+        weight decay give. The CANDI paper's M2N2 baseline sets all three
+        (`reference/CANDI/config.py:90-98`). Adam was used here before; it carries per-
         parameter state across the stream, which is a different method from the one the
         ablation this arm is meant to reproduce.
         """
@@ -93,6 +97,7 @@ class TTAStrategy(abc.ABC):
         name = detector.model_name
         if name not in self._optimizers:
             self._optimizers[name] = torch.optim.SGD(
-                detector.model_obj.parameters(), lr=self.lr
+                detector.model_obj.parameters(), lr=self.lr, momentum=self.momentum,
+                nesterov=self.nesterov, weight_decay=self.weight_decay,
             )
         return self._optimizers[name]

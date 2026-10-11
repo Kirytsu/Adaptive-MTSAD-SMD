@@ -74,8 +74,13 @@ class ReferenceSets:
         if len(reference) == 0:
             return np.zeros(len(query), dtype=bool)
 
-        delta = query[:, None, :] - reference[None, :, :]              # (B, R, D)
-        distance = np.einsum("brd,de,bre->br", delta, self.cov_inv, delta)
+        # (q - r)' C (q - r) for every pair, expanded into matrix products: the reference's
+        # (B, R, D) difference tensor is about 600 MB per batch at SMD's size and its einsum
+        # runs minutes per batch on CPU. Right for a covariance that is not symmetric too.
+        cov_inv = self.cov_inv
+        distance = ((query @ cov_inv * query).sum(axis=1)[:, None]
+                    + (reference @ cov_inv * reference).sum(axis=1)[None, :]
+                    - query @ (cov_inv + cov_inv.T) @ reference.T)
         return (distance < chi2.ppf(level, df=query.shape[1])).any(axis=1)
 
 

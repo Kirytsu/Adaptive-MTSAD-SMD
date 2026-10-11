@@ -42,6 +42,12 @@ class TTAManager:
         self.enabled = tta.enabled
         self._strategies = {}
 
+    @property
+    def observe_after_score(self) -> bool:
+        """Whether a batch is scored before its statistics enter the trend estimate (CANDI's
+        predictor order, `predictor.py:78-84`) or after (M2N2's, `Exp/MLP.py:196`)."""
+        return self.tta.protocol == "candi"
+
     def summary(self, detector) -> str | None:
         strategy = self._strategies.get(detector.model_name)
         return strategy.summary() if strategy else None
@@ -91,6 +97,10 @@ class TTAManager:
         kwargs = {"lr": float(self.tta.lr)}
 
         if self.method == "m2n2":
+            if self.tta.protocol == "candi":
+                # `reference/CANDI/config.py:90-98`; weight decay is the one CANDI section value.
+                kwargs |= {"momentum": 0.9, "nesterov": True,
+                           "weight_decay": self.candi.weight_decay}
             return M2N2Strategy(cal.point_scores, threshold=cal.gate_tau, **kwargs)
         if self.method == "candi":
             # CANDI curates whole windows, so it sees window-mean scores even when the
