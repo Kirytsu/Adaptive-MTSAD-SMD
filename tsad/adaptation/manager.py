@@ -50,6 +50,13 @@ class TTAManager:
         """Drop every strategy, so the next scenario starts fresh."""
         self._strategies.clear()
 
+    def prepare(self, detector) -> None:
+        """Build the detector's strategy now, before the stream starts. CANDI attaches its side
+        networks in the constructor, and the reference does that before scoring batch 0
+        (`predictor.py:55-67`); building on the first update would score that batch without them."""
+        if self.enabled and getattr(detector, "is_adaptive", False):
+            self._get_strategy(detector)
+
     def update(self, detector, x_batch: np.ndarray, scores: np.ndarray, external_mask: np.ndarray = None) -> TTAUpdateResult:
         """
         Coordinate the TTA update for one detector on one batch.

@@ -55,8 +55,14 @@ class ReferenceSets:
         q1, q3 = np.percentile(scores, 25), np.percentile(scores, 75)
         moderate = np.flatnonzero((scores > q1) & (scores < q3))
 
+        # The reference inverts the float32 covariance with `torch.linalg.pinv`
+        # (`adapter_candi.py:132-133`), whose default cut-off is relative 128 * eps(float32):
+        # directions with under 1.5e-5 of the largest variance are dropped. The latents are
+        # L2-normalised and ReLU-clipped, so their covariance is near singular, and keeping
+        # those directions (numpy's float64 default cuts at 1e-14) inflates distances and
+        # admits 2 to 2.5 times fewer windows than the reference.
         cov = np.cov(representations.T)
-        cov_inv = np.linalg.pinv(np.atleast_2d(cov))
+        cov_inv = np.linalg.pinv(np.atleast_2d(cov), rtol=128 * np.finfo(np.float32).eps)
         return cls(hard, moderate, representations, cov_inv)
 
     def admits(self, representations, which: str, level: float) -> np.ndarray:

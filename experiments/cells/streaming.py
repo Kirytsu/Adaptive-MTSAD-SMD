@@ -147,6 +147,10 @@ def run_streaming(
         if tta_manager is not None else None
     )
 
+    if tta_manager is not None:
+        for detector in detectors:
+            tta_manager.prepare(detector)
+
     for start in range(0, n_windows, batch_size):
         end = min(start + batch_size, n_windows)
         batch_labels = window_labels[start:end] if tta_manager is not None else None
