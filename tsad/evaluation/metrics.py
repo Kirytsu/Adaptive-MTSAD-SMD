@@ -89,7 +89,7 @@ def confusion_masks(y_true: np.ndarray, prediction: np.ndarray) -> dict:
 
 def confusion_counts(y_true: np.ndarray, prediction: np.ndarray) -> dict:
     """Raw TP/FP/FN/TN on the un-adjusted prediction — what a micro-average pools across
-    machines (`2026-09-21-metrics-aggregation-and-the-oracle-row`): summing these first
+    machines: summing these first
     and deriving Precision/Recall/F1 from the sums is the same number sklearn's own
     `average="micro"` would give from the pooled predictions directly, without needing to
     hold every machine's raw arrays in memory at once."""

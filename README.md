@@ -178,9 +178,25 @@ and USAD's latent size 40 is the yaml default (M2N2's own SMD scripts use 38,
 `reference/M2N2/scripts/baselines/test/USAD.sh:8`).
 The vault's *Provenance of M2N2 and CANDI parameters* and *Provenance of detector and
 threshold parameters* notes (`research/Dynamic AD/documentation/`) list each value with
-its source or the lack of one. Separate reproduction runs re-run each paper on its own
-settings and machines, to check the ports against the published numbers before the thesis
-grid runs.
+its source or the lack of one.
+
+### Reproduction
+
+Before the thesis grid runs, the ports are checked against the CANDI paper's own SMD numbers
+(arXiv:2604.01845, Tables 1, 2 and 7: SMD_1-7, 1-8, 2-1, 2-4 and 3-2, MLP backbone, window
+10, stride 1, batch 256, alpha 0.5, 1 and 5), which report the pretrained model, M2N2 and
+CANDI side by side. The preset is `experiments/repro/repro_candi.py`; each value is cited
+to the paper or to a line under `reference/CANDI/`. The paper's settings are followed where
+it states them (pretraining Adam at lr 1e-3, cosine schedule, 30 epochs) and the CANDI code
+where it is silent (L2 weight decay 1e-4, warm-up, best validation epoch). The pretrained
+backbone (S1) is checked before adaptation (S2); AUROC and AUPRC decide, F1 is reported.
+`alpha` is the percentile of the validation scores that sets CANDI's F1 threshold
+(`reference/CANDI/threshold.py:32`), not an anomaly ratio. The M2N2 paper's own tables are
+no longer a target: CANDI's M2N2 row runs M2N2's loss and gate inside CANDI's pipeline, with
+different numbers, and M2N2 as CANDI ran it is on hold until CANDI reproduces. The checks,
+their pass line and the paper's numbers are in the vault
+(`research/Dynamic AD/decisions/2026-09-23-reproduction-checks-verify-the-ports.md`,
+`notes/candi-paper-smd-numbers-2026-10-11.md`).
 
 ---
 
@@ -198,10 +214,17 @@ python run.py --set train.epochs=1 --set models.ae_lstm.params.hidden=64
 as the field's type, lists are comma-separated (`--set scenarios=s1,s3`), and an unknown
 path or bad value stops the run before it starts (`tsad/overrides.py`).
 
-`run_gpu.ps1` pins the venv's `python.exe` (it does not run `Activate.ps1`) and forwards
-`@args`. Configuration is the typed `ExperimentConfig` in `tsad/config.py` with presets in
+Without activating the venv: `.\.venv\Scripts\python.exe run.py ...`. Configuration is the typed `ExperimentConfig` in `tsad/config.py` with presets in
 `tsad/configs/`; CLI flags override a preset through `dataclasses.replace`. There are no
 environment variables and no JSON configuration.
+
+The CANDI reproduction check (one seed, writes under `scratch/repro/results/`, never
+under `runs/`):
+
+```powershell
+python scratch/repro/candi_check.py --machine 1-8,2-1        # S1: the pretrained row
+python scratch/repro/candi_check.py --machine 2-1 --s2       # S1 + FPM and SANA
+```
 
 Results land in `runs/<dataset>/<machine>/<models>/[<tta>]/[detrend]/metrics.csv` (the `detrend` folder is there when `tta.detrend` is on) with per-scenario
 artifact folders beside it.
@@ -233,7 +256,7 @@ experiments/       composition — the only place S1…S4 exist
                      threshold-policy building, pulled out of the runner
   artifacts.py, results.py, run_folder.py, seeding.py   run folder + config.json, result
                      rows and metrics.csv, saved arrays/plots, the one seeding call
-  repro/             reproduction presets and pass/fail verdicts, one pair per paper
+  repro/             the CANDI paper's reproduction preset and its pass/fail verdict
 run.py             thin CLI entry point; argument parsing and the sweep loop live in experiments/
 tests/
 tools/             verify_saved_runs.py, recomputes every saved metrics.csv row from its arrays

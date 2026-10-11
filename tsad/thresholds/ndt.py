@@ -1,12 +1,9 @@
 """NDT: nonparametric dynamic thresholding, ported from Hundman et al.'s own
-code (`github.com/khundman/telemanom`, `telemanom/errors.py`), not just their paper's
-prose — the two disagree in places, and the reference's own code wins by this project's
-standing rule (`2026-09-23-the-paper-is-the-truth-over-the-implementation` applies to a
-paper vs. its *own vendored* code; here it is the paper's prose that is the looser
-description of what the reference actually runs, so the code is the more complete spec).
+code (`github.com/khundman/telemanom`, `telemanom/errors.py`; not vendored here), not just
+their paper's prose. The two disagree in places, and where the paper's prose is the looser
+description of what the code runs, the code is the more complete spec.
 
-Verified against `telemanom/errors.py` directly (`spot-dspot-ndt-verification-2026-09-28`
-in the vault): the batch-cadence recompute, the EWMA formula, the guardrailed z-search
+Read against `telemanom/errors.py` directly: the batch-cadence recompute, the EWMA formula, the guardrailed z-search
 and its fallback, the error-buffer padding, and the inverted-channel (drop) detection are
 all ported. Not ported: the magnitude-relative gate against the raw channel's own value
 range (`compare_to_epsilon`'s `sd_e_s > 0.05 * sd_values` check) — this project's

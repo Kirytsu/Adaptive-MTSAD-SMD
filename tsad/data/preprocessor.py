@@ -31,10 +31,10 @@ class Preprocessor:
         self.pre = pre
         self.scaler = ExperimentScaler(kind=pre.scaler)
         self.feat_scaler = ExperimentScaler(kind=pre.scaler)
-        # USAD's decoder ends in a Sigmoid and its own design assumes min-max input
-        # regardless of what the rest of the run is scaled with — scaling is a method
-        # knob for USAD, not a shared protocol constant
-        # (`2026-09-21-usad-keeps-its-own-scaler`).
+        # USAD's decoder ends in a Sigmoid (`reference/M2N2/models/USAD.py:40,48`) and M2N2's
+        # USAD scripts run `scaler=minmax` whatever the other models use
+        # (`reference/M2N2/scripts/baselines/train/USAD.sh:8-9`), so USAD gets a min-max view
+        # even when the rest of the run is standard-scaled.
         self.minmax_scaler = ExperimentScaler(kind="minmax")
 
     def _impute(self, data: np.ndarray) -> np.ndarray:

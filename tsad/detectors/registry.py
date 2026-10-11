@@ -57,12 +57,13 @@ DETECTORS = {
     "mlp": ("MLP", _mlp, "seq", (), MLPParams),
     "ae_lstm": ("LSTM-AE", _ae_lstm, "seq", ("lstm_ae",), LSTMAEParams),
     "ae_gru": ("GRU-AE", _ae_gru, "seq", (), GRUAEParams),
-    # USAD's decoder ends in a Sigmoid; its own design assumes min-max input regardless of
-    # what the rest of the run is scaled with (`2026-09-21-usad-keeps-its-own-scaler`).
+    # USAD's decoder ends in a Sigmoid (`reference/M2N2/models/USAD.py:40,48`) and M2N2's USAD
+    # scripts run `scaler=minmax` (`reference/M2N2/scripts/baselines/train/USAD.sh:8-9`).
     "usad": ("USAD", _usad, "seq_minmax", (), USADParams),
     # This project's own nine-statistic summary (`tsad/data/features.py`) — neither
     # reference engineers features. Kept only as a labelled ablation, never the default
-    # view for either detector's real registry key (ticket 16).
+    # view for either detector's real registry key: TSB-AD's IForest and PCA take flattened
+    # raw windows (`reference/CANDI/TSB-AD/TSB_AD/models/feature.py`, `Window`).
     "isolation_forest_feat_ablation": (
         "Isolation Forest (feature ablation)", _isolation_forest, "feat", (),
         IsolationForestParams,

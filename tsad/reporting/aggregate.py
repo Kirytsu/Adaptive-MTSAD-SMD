@@ -1,7 +1,7 @@
-"""Three ways to fold the per-(machine, seed) results table into one number, per
-`2026-09-21-metrics-aggregation-and-the-oracle-row`: "per-machine results plus simple,
-macro and micro aggregation, with sigma across machines and across seeds". The decision
-names the three terms without defining them; this module's own operational reading is:
+"""Three ways to fold the per-(machine, seed) results table into one number, with sigma
+across machines and across seeds reported separately, as Alves et al. (arXiv:2603.18985)
+report per-machine results over repeated runs. The three terms have no reference
+definition; this project's own operational reading is:
 
 - **simple** — every (machine, seed) row is one independent sample. Plain mean/std over
   every row, machines and seeds both folded flat.

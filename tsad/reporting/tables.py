@@ -19,8 +19,7 @@ def print_results_table(df):
 
 
 def print_aggregate_tables(df):
-    """The three aggregations `2026-09-21-metrics-aggregation-and-the-oracle-row` asks
-    for, printed after the per-machine table (`tsad/reporting/aggregate.py`)."""
+    """The simple, macro and micro aggregations, printed after the per-machine table (`tsad/reporting/aggregate.py`)."""
     from tsad.reporting.aggregate import aggregate_results
 
     aggregated = aggregate_results(df)

@@ -1,12 +1,11 @@
-"""Pass/fail check for one reproduction run against a paper's reported numbers — the one
-place `scratch/repro/paper_check.py` decides what counts as a match, so its M2N2 and CANDI
-checks can't drift onto different tolerances.
-"""
+"""Pass/fail for one reproduction run against the CANDI paper's reported numbers: the one place
+`scratch/repro/candi_check.py` decides what counts as a match."""
 import pandas as pd
 
 TOL = 0.05
-# Only the threshold-free metrics decide; F1 and F1-PA depend on threshold sweeps the papers
-# ran and that cannot be recovered (`2026-09-23-reproduction-checks-verify-the-ports`).
+# AUROC and AUPRC are threshold-free and decide. F1 is reported beside the paper's value: CANDI
+# takes it at one percentile of the validation scores (`reference/CANDI/threshold.py:32`), which
+# moves with the calibration split and the seed.
 DECIDING = ("AUROC", "AUPRC")
 
 

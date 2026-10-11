@@ -12,7 +12,7 @@ The value of tau comes from the threshold policy, calibrated on the validation s
 is a declared divergence from the reference, which sets tau from its `thresholding`
 argument (`reference/M2N2/Exp/Tester.py:116-123`): a quantile of the training scores
 (`q<level>`, swept per machine, e.g. q99.76 on 2-1) or `off_f1_best`, the best-F1 threshold
-on the test labels. See the vault decision on threshold calibration.
+on the test labels.
 """
 import numpy as np
 

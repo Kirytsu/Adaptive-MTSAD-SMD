@@ -1,18 +1,18 @@
-"""CANDI's own settings, exactly as its per-machine, per-alpha scripts ran them — for the
-reproduction check in the vault (`2026-09-23-reproduction-checks-verify-the-ports`), never
-for the thesis grid, which uses one setting for all machines
-(`2026-09-23-thesis-protocol-parameters`).
+"""The CANDI paper's SMD reproduction (Kim et al., arXiv 2604.01845, AAAI 2026): Tables 1, 2 and 7
+on SMD_1-7, 1-8, 2-1, 2-4 and 3-2, MLP backbone, window 10, stride 1, batch 256, alphas 0.5, 1
+and 5. Never the thesis grid, which uses one setting for every machine.
 
-Only AUROC and AUPRC decide pass or fail; F1 is reported for context. Pretraining uses the
-paper's Adam lr (1e-3), not the code's 1e-4 default — paper over code
-(`2026-09-23-the-paper-is-the-truth-over-the-implementation`).
+AUROC and AUPRC decide pass or fail; F1 is reported beside the paper's value. Where the paper states
+a setting the preset follows it (pretraining Adam at lr 1e-3, cosine schedule, 30 epochs, last 20%
+of train as validation; test-time SGD Nesterov 0.9, weight decay 1e-4); where it is silent the
+preset follows the code (L2 weight decay 1e-4 in pretraining, warm-up, best validation epoch).
 
 Sources, all under `reference/CANDI/`:
     scripts/SMD_{1-7,1-8,2-1,2-4,3-2}/SMD_*_alpha_{0.5,1.0,5.0}.sh   per-machine, per-alpha
-        TTA learning rate, steps and gating (grid-searched against test labels,
-        `TSB-AD/benchmark_exp/HP_Tuning_M.py:74` — reproduced here for verification only,
-        never inherited by the thesis grid).
-    config.py   shared window, batch, epoch and optimizer defaults no script overrides.
+        test-time learning rate, steps and gating init (grid-searched against test labels,
+        `TSB-AD/benchmark_exp/HP_Tuning_M.py:74`).
+    config.py   window, batch, epochs and optimizer defaults no script overrides.
+    threshold.py:32   F1 at `np.percentile(val_scores, 100 - alpha)`.
 
 Usage: `from experiments.repro.repro_candi import build; build("2-1", 5.0)`.
 """
@@ -45,7 +45,7 @@ _TUNED = {
 }
 
 # Table 1's alpha=5.0 column (Pretrained / M2N2 / CANDI) lives in
-# `scratch/repro/candi_paper_table.csv` (read by `paper_check.py`), the one home — not
+# `scratch/repro/candi_paper_table.csv` (read by `candi_check.py`), the one home — not
 # duplicated here.
 
 # FPM x SANA ablation, alpha=5.0 (Table 2): (use_fpm, use_sana) -> AUROC/AUPRC/F1.
