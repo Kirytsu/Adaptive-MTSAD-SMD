@@ -264,7 +264,7 @@ tools/             verify_saved_runs.py, recomputes every saved metrics.csv row 
 data/              SMD and ASD raw series
 runs/              results and artifacts
 scratch/           throwaway diagnostics, not pipeline code (repro/, diag/, _archive/)
-reference/         M2N2, CANDI and OmniAnomaly, vendored read-only as protocol specs
+reference/         M2N2, CANDI, OmniAnomaly and telemanom, vendored read-only as protocol specs
 ```
 
 The split follows TSB-AD, which separates its `TSB_AD/` library from `benchmark_exp/` and
