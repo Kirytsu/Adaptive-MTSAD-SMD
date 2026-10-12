@@ -37,8 +37,8 @@ class Scenario(str, Enum):
 
     @property
     def saves_raw_scores(self) -> bool:
-        """S1 and S3 keep `raw_scores_*.npz` so a threshold sweep never reruns the model;
-        S3 keeps its own copy: its scores come out of the streaming loop, not the offline pass."""
+        """S1 and S3 keep `raw_scores_*.npz` so a threshold sweep never reruns the model; S3's
+        copy holds the same test scores as S1's (it walks S1's stored scores) beside its own cell."""
         return self in (Scenario.S1, Scenario.S3)
 
     @property
