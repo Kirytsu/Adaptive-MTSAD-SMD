@@ -40,6 +40,12 @@ class PotPolicy(ThresholdPolicy):
     its scores are log-likelihoods, where low is anomalous. Ours are already
     higher-is-worse, so `init_quantile=0.98` is the same calibration point. Its risk is
     1e-3; ours is `cfg.target_fpr`, so the whole pipeline aims at one false-positive rate.
+
+    This is the paper's POT: the extreme quantile of a maximum-likelihood GPD fit at risk `risk`.
+    OmniAnomaly's `pot_eval` runs `SPOT.run(dynamic=False)`, which replaces the extreme quantile by
+    the initial threshold at the first test score above it and reports the mean of its thresholds
+    (`spot.py:426-429`, `eval_methods.py:141`), so its number is close to the initial quantile.
+    The paper is followed, not that script (decided 2026-10-12).
     """
 
     name = "pot"

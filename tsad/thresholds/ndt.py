@@ -8,11 +8,11 @@ Read against `telemanom/errors.py` directly, and run against it in
 guardrailed z-search and its fallback, the error-buffer padding, the inverted-channel (drop)
 detection and, in `finalize`, the per-window pruning against the window's own highest unflagged
 value (`Errors.process_batches`, `ErrorWindow.prune_anoms`) are all ported. Not ported: the magnitude-relative gate against the raw channel's own value
-range (`compare_to_epsilon`'s `sd_e_s > 0.05 * sd_values` check) — this project's
-`ThresholdPolicy` interface only ever sees the anomaly score stream, never the underlying
-telemetry, and extending that shared interface for one policy's one gate is a bigger,
-undecided change than "port NDT"; and the first-window LSTM-lag warm-up patch, which has
-no analogue since this project's NDT is never fed raw LSTM prediction error.
+range (`compare_to_epsilon`'s `sd_e_s > 0.05 * sd_values` check and its siblings,
+`errors.py:338-343`) — this project's `ThresholdPolicy` only ever sees the anomaly score stream, and
+the constants are in the units of one channel's absolute error, not of a squared error averaged
+over many channels; left out on purpose (decided 2026-10-12); and the first-window LSTM-lag
+warm-up patch, which has no analogue since this project's NDT is never fed raw LSTM prediction error.
 """
 from __future__ import annotations
 
