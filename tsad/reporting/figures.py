@@ -67,7 +67,7 @@ def plot_score_timeline(score_train, score_test, label_test, threshold, meta=Non
     label_test = np.asarray(label_test)
     prediction = meta.get("prediction")
 
-    fig, ax = plt.subplots(figsize=(16, 7), layout="constrained")
+    fig, ax = plt.subplots(figsize=(10, 5.2), layout="constrained")
     ax.grid(True, alpha=0.2, linestyle='--', zorder=0)
 
     # The y-axis follows the bulk of the scores; a few huge outliers must not set the scale.
@@ -139,16 +139,19 @@ def plot_score_timeline(score_train, score_test, label_test, threshold, meta=Non
     if heavy:
         ax.set_yscale('symlog', linthresh=bulk, linscale=2)
     ax.set_ylim(bottom, top)
-    ax.set_xlabel("Timestep (train tail, then test)")
-    ax.set_ylabel("Anomaly score (log scale)" if heavy else "Anomaly score")
+    ax.set_xlabel("Timestep (train tail, then test)", fontsize=11)
+    ax.set_ylabel("Anomaly score (log scale)" if heavy else "Anomaly score", fontsize=11)
+    ax.tick_params(labelsize=10)
 
     lines = [run_title(meta)]
     if meta.get("result"):
         lines.append(meta["result"])
+    fig.suptitle("Anomaly Score Timeline", fontsize=13, fontweight="bold")
     ax.set_title(chr(10).join(lines), fontsize=10, loc="left")
 
-    # The legend sits over the plot, not beside it, so the saved image has no empty margin.
-    ax.legend(loc='upper left', fontsize=9, framealpha=0.9)
+    # The legend sits over the plot, on its right and off the edges, not beside it, so the saved
+    # image has no empty margin.
+    ax.legend(loc='upper right', bbox_to_anchor=(0.985, 0.975), fontsize=9, framealpha=0.9)
     if n_clipped:
         print(f"    [figure] {run_title(meta)}: {n_clipped} scores above the axis "
               f"(max {full_scores.max():.3g}); their markers sit on the top edge.")
