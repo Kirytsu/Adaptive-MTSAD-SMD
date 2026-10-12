@@ -5,7 +5,6 @@ import numpy as np
 from sklearn.metrics import precision_recall_curve, roc_curve
 
 from tsad.evaluation.metrics import confusion_counts, confusion_masks, get_anomaly_segments, ranking_metrics
-from tsad.thresholds.base import is_quantile_name
 
 TRAIN_TAIL_DIVISOR = 10   # the timeline shows the last n_test / 10 train scores
 
@@ -17,38 +16,31 @@ def _set_title(plt_obj, base_title, meta):
     else:
         plt_obj.title(base_title, fontsize=11, pad=10)
 
-SCENARIO_LABELS = {
-    "S1": "S1: fixed threshold, no adaptation",
-    "S2": "S2: fixed threshold + test-time adaptation",
-    "S3": "S3: streaming threshold, no adaptation",
-    "S4-GATE": "S4-gate: streaming threshold + adaptation (streaming gate)",
-}
-THRESHOLD_LABELS = {
-    "q": "quantile of validation scores",
-    "pot": "POT (extreme-value tail fit)",
-    "best_f1": "oracle (threshold with the best test F1)",
-    "dspot": "DSPOT (streaming extreme-value)",
-    "ndt": "NDT (streaming, nonparametric)",
-}
 SYMLOG_RATIO = 30        # top-of-axis / 90th-percentile score above which the axis is symlog
 Y_TOP_QUANTILE = 0.997   # the y-axis ends just above this score quantile, not at the maximum
 
 
-def describe_run(scenario, threshold_method):
-    """Plain-language scenario and threshold names for the plot title."""
-    base = str(scenario).upper().split("+")[0].replace("_", "-")
-    parts = str(scenario).upper().split("+")
-    scen = SCENARIO_LABELS.get(base, str(scenario))
-    if base == "S2" and len(parts) > 1:
-        scen = scen.replace("test-time adaptation", f"test-time adaptation ({parts[1].lower()})")
-    key = threshold_method.lower()
-    if key == "dynamic":
-        key = next((k for k in ("dspot", "ndt") if k in str(scenario).lower()), "dynamic")
-    if is_quantile_name(key):
-        thr = f"{THRESHOLD_LABELS['q']}, {key[1:]}th percentile"
-    else:
-        thr = THRESHOLD_LABELS.get(key, threshold_method)
-    return scen, thr
+def scenario_name(label):
+    """The scenario in words for a figure title, from the cell's label: "S1" ->
+    "Baseline", "S2+M2N2" -> "TTA (M2N2)", "S3+DYN_NDT" -> "Dynamic Threshold (NDT)",
+    "S4-GATE+DYN_NDT+M2N2" -> "TTA (M2N2) + Dynamic Threshold (NDT)". Case-insensitive
+    (artifact folders carry the lower-cased label); an unknown label is returned as is."""
+    base, *parts = str(label).upper().split("+")
+    tta = next((p for p in parts if not p.startswith("DYN_")), "")
+    dyn = next((p[len("DYN_"):] for p in parts if p.startswith("DYN_")), "")
+    return {
+        "S1": "Baseline",
+        "S2": f"TTA ({tta})",
+        "S3": f"Dynamic Threshold ({dyn})",
+        "S4-GATE": f"TTA ({tta}) + Dynamic Threshold ({dyn})",
+    }.get(base, str(label))
+
+
+def run_title(meta):
+    """The first title line of every figure: dataset and machine | model | scenario."""
+    where = f"SMD machine {meta['machine']}" if meta.get("machine") else ""
+    return " | ".join(x for x in (where, meta.get("model", ""),
+                                  scenario_name(meta["scenario"]) if meta.get("scenario") else "") if x)
 
 
 def plot_score_timeline(score_train, score_test, label_test, threshold, meta=None,
@@ -56,7 +48,7 @@ def plot_score_timeline(score_train, score_test, label_test, threshold, meta=Non
     """One score-versus-time figure: the last train scores, the test scores, the
     ground-truth anomaly shading, the threshold (fixed line or streaming trace) and the
     TP/FP/FN markers. `meta` is a dict: `model`, `machine`, `scenario`, `threshold_name`,
-    `params` (one line of settings), `result` (one line of counts) and `prediction`.
+    `result` (one line of counts) and `prediction`.
     Returns the `Figure`, or `None` when there is nothing to plot."""
     if score_train is None:
         score_train = np.zeros(0)
@@ -75,7 +67,7 @@ def plot_score_timeline(score_train, score_test, label_test, threshold, meta=Non
     label_test = np.asarray(label_test)
     prediction = meta.get("prediction")
 
-    fig, ax = plt.subplots(figsize=(18, 7.5))
+    fig, ax = plt.subplots(figsize=(16, 7), layout="constrained")
     ax.grid(True, alpha=0.2, linestyle='--', zorder=0)
 
     # The y-axis follows the bulk of the scores; a few huge outliers must not set the scale.
@@ -150,79 +142,52 @@ def plot_score_timeline(score_train, score_test, label_test, threshold, meta=Non
     ax.set_xlabel("Timestep (train tail, then test)")
     ax.set_ylabel("Anomaly score (log scale)" if heavy else "Anomaly score")
 
-    scen, thr = describe_run(meta.get("scenario", ""), meta.get("threshold_name", ""))
-    where = f"SMD machine {meta['machine']}" if meta.get("machine") else ""
-    head = " | ".join(x for x in (meta.get("model", ""), where, scen) if x)
-    lines = [head, f"Threshold: {thr}"]
-    for k in ("params", "result"):
-        if meta.get(k):
-            lines.append(meta[k])
-    ax.set_title("\n".join(lines), fontsize=10, loc="left", pad=10)
+    lines = [run_title(meta)]
+    if meta.get("result"):
+        lines.append(meta["result"])
+    ax.set_title(chr(10).join(lines), fontsize=10, loc="left")
 
-    ax.legend(loc='upper left', bbox_to_anchor=(1.01, 1.0), fontsize=9, frameon=False,
-              borderaxespad=0)
-    note = ["Reading the chart", "Score: higher = more anomalous.",
-            "Markers are on the test region only."]
+    # The legend sits over the plot, not beside it, so the saved image has no empty margin.
+    ax.legend(loc='upper left', fontsize=9, framealpha=0.9)
     if n_clipped:
-        note.append(f"{n_clipped} scores above the axis (max {full_scores.max():.3g});\n"
-                    "their markers sit on the top edge.")
-    ax.text(1.01, 0.42, "\n".join(note), transform=ax.transAxes, fontsize=8.5,
-            va="top", color="#444444")
-    fig.tight_layout(rect=(0, 0, 0.83, 1))
+        print(f"    [figure] {run_title(meta)}: {n_clipped} scores above the axis "
+              f"(max {full_scores.max():.3g}); their markers sit on the top edge.")
     return fig
 
-def plot_ranking_curves(anomaly_score, label, prediction, meta=None, streaming=False):
+def plot_ranking_curves(anomaly_score, label, title=None):
     """Two threshold-free views of how well the scores separate anomalies from normal
-    points, side by side: precision-recall (with AUPRC) and ROC (with AUROC). The star on
-    each is where the threshold actually used lands, so the curves read against the run's
-    real decisions. Returns the `Figure`, or `None` when there is nothing to plot."""
+    points, side by side: the precision-recall curve (AUPRC) and the ROC curve (AUROC).
+    Neither depends on a threshold, so none is drawn. `title` is the figure's header line.
+    Returns the `Figure`, or `None` when there is nothing to plot."""
     valid = np.asarray(label) != -1
     y, sc = np.asarray(label)[valid], np.asarray(anomaly_score)[valid]
     if len(np.unique(y)) < 2:
         return None
-    pred = np.asarray(prediction)[valid]
-    c = confusion_counts(y, pred)
-    op_recall = c["TP"] / max(c["TP"] + c["FN"], 1)
-    op_precision = c["TP"] / max(c["TP"] + c["FP"], 1)
-    op_fpr = c["FP"] / max(c["FP"] + c["TN"], 1)
 
     precision, recall, _ = precision_recall_curve(y, sc)
     fpr, tpr, _ = roc_curve(y, sc)
     ranking = ranking_metrics(y, sc)   # the reported AUPRC and AUROC, not a recomputation
-    auprc, auroc = ranking["AUPRC"], ranking["AUROC"]
-    base_rate = float(np.mean(y))
 
-    fig, (ax_pr, ax_roc) = plt.subplots(1, 2, figsize=(13, 6))
-    ax_pr.plot(recall, precision, color='darkblue', linewidth=2, label=f'AUPRC = {auprc:.3f}')
-    ax_pr.axhline(base_rate, color='gray', linestyle='--',
-                  label=f'Guessing = {base_rate:.3f} (share of anomalous points)')
-    ax_pr.scatter([op_recall], [op_precision], marker='*', s=220, color='#D32F2F', zorder=5,
-                  label='Threshold used')
-    ax_pr.set_title("Precision-recall: does the alert list stay clean as it grows?", fontsize=10)
-    ax_pr.set_xlabel("Recall: share of the anomalous points that were flagged")
-    ax_pr.set_ylabel("Precision: share of flagged points that were anomalous")
-    ax_pr.set_xlim(0, 1)
-    ax_pr.set_ylim(0, 1.02)
+    fig, (ax_pr, ax_roc) = plt.subplots(1, 2, figsize=(13, 6), layout="constrained")
+    ax_pr.plot(recall, precision, color='darkblue', linewidth=2,
+               label=f'AUPRC = {ranking["AUPRC"]:.3f}')
+    ax_pr.set_title("Area Under the Precision-Recall Curve (AUPRC)", fontsize=10)
+    ax_pr.set_xlabel("Recall")
+    ax_pr.set_ylabel("Precision")
 
-    ax_roc.plot(fpr, tpr, color='darkblue', linewidth=2, label=f'AUROC = {auroc:.3f}')
-    ax_roc.plot([0, 1], [0, 1], color='gray', linestyle='--', label='Guessing = 0.500')
-    ax_roc.scatter([op_fpr], [op_recall], marker='*', s=220, color='#D32F2F', zorder=5,
-                   label='Threshold used')
-    ax_roc.set_title("ROC: how many anomalies are caught per false alarm accepted?", fontsize=10)
-    ax_roc.set_xlabel("False-alarm rate: share of normal points that were flagged")
-    ax_roc.set_ylabel("Recall: share of the anomalous points that were flagged")
-    ax_roc.set_xlim(0, 1)
-    ax_roc.set_ylim(0, 1.02)
+    ax_roc.plot(fpr, tpr, color='darkblue', linewidth=2, label=f'AUROC = {ranking["AUROC"]:.3f}')
+    ax_roc.plot([0, 1], [0, 1], color='gray', linestyle='--', label='Chance')
+    ax_roc.set_title("Area Under the ROC Curve (AUROC)", fontsize=10)
+    ax_roc.set_xlabel("False positive rate")
+    ax_roc.set_ylabel("True positive rate")
 
     for ax in (ax_pr, ax_roc):
+        ax.set_xlim(0, 1)
+        ax.set_ylim(0, 1.02)
         ax.grid(True, alpha=0.2)
         ax.legend(loc='lower right' if ax is ax_roc else 'lower left', fontsize=9)
-    guide = ("Each curve sweeps every possible threshold over the test scores; better is higher "
-             "(PR) or further up-left (ROC). The star is the threshold this run used.")
-    if streaming:
-        guide += chr(10) + "A streaming threshold moves over time, so its star can fall below the curve."
-    fig.suptitle(f"{meta}" + chr(10) + guide, fontsize=10)
-    fig.tight_layout(rect=(0, 0, 1, 0.88))
+    if title:
+        fig.suptitle(title, fontsize=10)
     return fig
 
 def plot_feature_importance(dim_score, prediction, label, meta=None, top_n=10):   # top_n: sensors shown; a plotting choice
@@ -240,7 +205,8 @@ def plot_feature_importance(dim_score, prediction, label, meta=None, top_n=10): 
     if not groups:
         return None
 
-    fig, axes = plt.subplots(1, len(groups), figsize=(5 * len(groups) + 1, 5), squeeze=False)
+    fig, axes = plt.subplots(1, len(groups), figsize=(5 * len(groups) + 1, 5), squeeze=False,
+                             layout="constrained")
     for ax, (name, mask, color) in zip(axes[0], groups):
         ips = np.mean(dim_score[mask], axis=0)
         share = ips / max(ips.sum(), 1e-12) * 100
@@ -252,9 +218,8 @@ def plot_feature_importance(dim_score, prediction, label, meta=None, top_n=10): 
         ax.set_xlabel("Feature Index")
         ax.grid(True, axis='y', alpha=0.3)
     axes[0][0].set_ylabel("Share of Anomaly Score (%)")
-    fig.suptitle("Feature Attribution: Top Contributors to Anomaly Score" +
-                 (f"\n{meta.splitlines()[0]}" if meta else ""), fontsize=10)
-    fig.tight_layout()
+    if meta:
+        fig.suptitle(meta, fontsize=10)
     return fig
 
 def run_visual_suite(anomaly_score, label, prediction, threshold, meta=None,
@@ -262,9 +227,8 @@ def run_visual_suite(anomaly_score, label, prediction, threshold, meta=None,
     """
     Builds the research visualization suite: one composite score-timeline figure, the PR
     curve, and feature attribution when a detector reports per-feature scores. `meta` is a
-    dict of `model`, `machine`, `scenario`, `threshold_name` and `params` (see
-    `plot_score_timeline`). Returns `{name: Figure}` for the caller (the artifact writer)
-    to save; a name is left out when its plot had nothing to draw.
+    dict of `model`, `machine` and `scenario` (see `plot_score_timeline`). Returns `{name: Figure}` for the caller
+    (the artifact writer) to save; a name is left out when its plot had nothing to draw.
     """
     meta = dict(meta or {})
     figures = {}
@@ -272,10 +236,10 @@ def run_visual_suite(anomaly_score, label, prediction, threshold, meta=None,
     # 1. Performance line for the title
     valid = label != -1
     counts = confusion_counts(label[valid], prediction[valid])
-    tp, fp, fn = counts["TP"], counts["FP"], counts["FN"]
+    tp, fp, fn, tn = counts["TP"], counts["FP"], counts["FN"], counts["TN"]
     rate = float(np.mean(prediction[valid])) if valid.any() else 0.0
     fpr_norm = float(np.mean(prediction[(label == 0) & valid])) if np.any((label == 0) & valid) else 0.0
-    meta["result"] = (f"TP {tp} | FP {fp} | FN {fn} | flagged {rate:.2%} of test points | "
+    meta["result"] = (f"TP {tp} | FP {fp} | FN {fn} | TN {tn} | flagged {rate:.2%} of test points | "
                       f"false alarms on normal points {fpr_norm:.2%}")
     meta["prediction"] = prediction
 
@@ -285,13 +249,9 @@ def run_visual_suite(anomaly_score, label, prediction, threshold, meta=None,
     if fig is not None:
         figures["score_timeline"] = fig
 
-    # 3. The curves do not depend on the threshold, so the title carries only the run header.
-    header = " | ".join(x for x in (meta.get("model"), f"SMD machine {meta['machine']}"
-                                    if meta.get("machine") else "",
-                                    describe_run(meta.get("scenario", ""), meta.get("threshold_name", ""))[0])
-                        if x)
-    fig = plot_ranking_curves(anomaly_score, label, prediction, meta=header,
-                              streaming=threshold_trace is not None)
+    # 3. The curves do not depend on the threshold; every figure carries the same header.
+    header = run_title(meta)
+    fig = plot_ranking_curves(anomaly_score, label, title=header)
     if fig is not None:
         figures["plot_ranking_curves"] = fig
 
