@@ -46,10 +46,10 @@ class ArtifactWriter:
         if threshold == 0.0:
             print(f"    [WARN] Could not find threshold for {model_name} in {scenario.upper()}. Using 0.0 as fallback.")
 
-        # Per-group (TP/FP/FN) feature attribution
+        # Per-group (TP/FP/FN/TN) feature attribution
         if dim_score is not None:
             masks = confusion_masks(label, prediction)
-            for group_name in ("tp", "fp", "fn"):
+            for group_name in ("tp", "fp", "fn", "tn"):
                 mask = masks[group_name.upper()]
                 if np.any(mask):
                     feat_imp = np.mean(dim_score[mask], axis=0)

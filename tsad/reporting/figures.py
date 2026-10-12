@@ -171,26 +171,27 @@ def plot_ranking_curves(anomaly_score, label, title=None):
     fpr, tpr, _ = roc_curve(y, sc)
     ranking = ranking_metrics(y, sc)   # the reported AUPRC and AUROC, not a recomputation
 
-    fig, (ax_pr, ax_roc) = plt.subplots(1, 2, figsize=(13, 6), layout="constrained")
+    fig, (ax_pr, ax_roc) = plt.subplots(1, 2, figsize=(10, 4.8), layout="constrained")
     ax_pr.plot(recall, precision, color='darkblue', linewidth=2,
                label=f'AUPRC = {ranking["AUPRC"]:.3f}')
-    ax_pr.set_title("Area Under the Precision-Recall Curve (AUPRC)", fontsize=10)
-    ax_pr.set_xlabel("Recall")
-    ax_pr.set_ylabel("Precision")
+    ax_pr.set_title("Area Under the Precision-Recall Curve (AUPRC)", fontsize=11)
+    ax_pr.set_xlabel("Recall", fontsize=12)
+    ax_pr.set_ylabel("Precision", fontsize=12)
 
     ax_roc.plot(fpr, tpr, color='darkblue', linewidth=2, label=f'AUROC = {ranking["AUROC"]:.3f}')
     ax_roc.plot([0, 1], [0, 1], color='gray', linestyle='--', label='Chance')
-    ax_roc.set_title("Area Under the ROC Curve (AUROC)", fontsize=10)
-    ax_roc.set_xlabel("False positive rate")
-    ax_roc.set_ylabel("True positive rate")
+    ax_roc.set_title("Area Under the ROC Curve (AUROC)", fontsize=11)
+    ax_roc.set_xlabel("False positive rate", fontsize=12)
+    ax_roc.set_ylabel("True positive rate", fontsize=12)
 
     for ax in (ax_pr, ax_roc):
         ax.set_xlim(0, 1)
         ax.set_ylim(0, 1.02)
         ax.grid(True, alpha=0.2)
-        ax.legend(loc='lower right' if ax is ax_roc else 'lower left', fontsize=9)
+        ax.tick_params(labelsize=11)
+        ax.legend(loc='lower right' if ax is ax_roc else 'lower left', fontsize=11)
     if title:
-        fig.suptitle(title, fontsize=10)
+        fig.suptitle(title, fontsize=12)
     return fig
 
 def plot_feature_importance(dim_score, prediction, label, meta=None, top_n=10):   # top_n: sensors shown; a plotting choice
@@ -203,26 +204,33 @@ def plot_feature_importance(dim_score, prediction, label, meta=None, top_n=10): 
     masks = confusion_masks(label, prediction)
     groups = [("TP (Detected)", masks["TP"], '#2E7D32'),
               ("FP (False Alarm)", masks["FP"], '#FF8F00'),
-              ("FN (Missed)", masks["FN"], '#D32F2F')]
-    groups = [g for g in groups if np.any(g[1])]
-    if not groups:
+              ("FN (Missed)", masks["FN"], '#D32F2F'),
+              ("TN (Correct Rejection)", masks["TN"], '#1565C0')]
+    if not any(np.any(g[1]) for g in groups):
         return None
 
-    fig, axes = plt.subplots(1, len(groups), figsize=(5 * len(groups) + 1, 5), squeeze=False,
-                             layout="constrained")
-    for ax, (name, mask, color) in zip(axes[0], groups):
+    # A fixed 2 x 2 grid, so the figure stays compact and every group has its place.
+    fig, axes = plt.subplots(2, 2, figsize=(9, 6.5), layout="constrained")
+    for ax, (name, mask, color) in zip(axes.ravel(), groups):
+        ax.set_title(f"{name}, n={int(mask.sum())}", fontsize=11)
+        ax.grid(True, axis='y', alpha=0.3)
+        ax.tick_params(labelsize=10)
+        if not np.any(mask):
+            ax.text(0.5, 0.5, "no points", ha="center", va="center", fontsize=11,
+                    transform=ax.transAxes)
+            continue
         ips = np.mean(dim_score[mask], axis=0)
         share = ips / max(ips.sum(), 1e-12) * 100
         top = np.argsort(share)[::-1][:min(top_n, len(share))]
         ax.bar(range(len(top)), share[top], color=color, alpha=0.75)
         ax.set_xticks(range(len(top)))
         ax.set_xticklabels(top, rotation=45)
-        ax.set_title(f"{name}, n={int(mask.sum())}", fontsize=10)
-        ax.set_xlabel("Feature Index")
-        ax.grid(True, axis='y', alpha=0.3)
-    axes[0][0].set_ylabel("Share of Anomaly Score (%)")
+    for ax in axes[1]:
+        ax.set_xlabel("Feature index", fontsize=11)
+    for ax in axes[:, 0]:
+        ax.set_ylabel("Share of anomaly score (%)", fontsize=11)
     if meta:
-        fig.suptitle(meta, fontsize=10)
+        fig.suptitle(meta, fontsize=12)
     return fig
 
 def run_visual_suite(anomaly_score, label, prediction, threshold, meta=None,
