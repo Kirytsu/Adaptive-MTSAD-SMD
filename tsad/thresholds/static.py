@@ -51,7 +51,9 @@ class PotPolicy(ThresholdPolicy):
 
     def calibrate(self, val_scores, test_scores=None, test_labels=None) -> float:
         val = np.asarray(val_scores, dtype=np.float64).ravel()
-        t = float(np.quantile(val, self.init_quantile))
+        # the reference indexes the sorted scores, `S[int(level * n)]` (`spot.py:195`), not an interpolated quantile
+        t = float(np.sort(val)[int(self.init_quantile * len(val))])
+        self.init_threshold = t
         peaks = val[val > t] - t
         if len(peaks) < 10:   # this project's guard (no reference value): too few peaks for a stable GPD fit
             print(f"    [POT] only {len(peaks)} peaks above t — falling back to the "

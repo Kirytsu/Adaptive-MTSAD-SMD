@@ -126,7 +126,8 @@ class NdtPolicy(ThresholdPolicy):
             below = errors[errors < candidate]   # `errors.py:288`: the errors under epsilon
             if below.size == 0:
                 continue
-            n_seq = len(get_anomaly_segments(mask))
+            # a lone flagged point is not a sequence (`errors.py:304`)
+            n_seq = sum(1 for a, b in get_anomaly_segments(mask) if b - a > 1)
 
             d_mu = (mu - float(np.mean(below))) / mu if mu else 0.0
             d_sigma = (sigma - float(np.std(below))) / sigma
