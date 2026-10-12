@@ -1,11 +1,13 @@
 """NDT: nonparametric dynamic thresholding, ported from Hundman et al.'s own
-code (`github.com/khundman/telemanom`, `telemanom/errors.py`; not vendored here), not just
-their paper's prose. The two disagree in places, and where the paper's prose is the looser
+code (`github.com/khundman/telemanom`, `telemanom/errors.py`; vendored read-only as
+`reference/telemanom`), not just their paper's prose. The two disagree in places, and where the paper's prose is the looser
 description of what the code runs, the code is the more complete spec.
 
-Read against `telemanom/errors.py` directly: the batch-cadence recompute, the EWMA formula, the guardrailed z-search
-and its fallback, the error-buffer padding, and the inverted-channel (drop) detection are
-all ported. Not ported: the magnitude-relative gate against the raw channel's own value
+Read against `telemanom/errors.py` directly, and run against it in
+`tests/test_ndt_dspot_against_reference.py`: the batch-cadence recompute, the EWMA formula, the
+guardrailed z-search and its fallback, the error-buffer padding, the inverted-channel (drop)
+detection and, in `finalize`, the per-window pruning against the window's own highest unflagged
+value (`Errors.process_batches`, `ErrorWindow.prune_anoms`) are all ported. Not ported: the magnitude-relative gate against the raw channel's own value
 range (`compare_to_epsilon`'s `sd_e_s > 0.05 * sd_values` check) — this project's
 `ThresholdPolicy` interface only ever sees the anomaly score stream, never the underlying
 telemetry, and extending that shared interface for one policy's one gate is a bigger,
@@ -73,6 +75,7 @@ class NdtPolicy(ThresholdPolicy):
         self._trace_inv: list[float] = []       # epsilon_inv in force at each point
         self._trace_mean: list[float] = []      # window mean in force at each point
         self._since_search = 0
+        self._calibration_tail = np.zeros(0)    # the smoothed validation values the first window starts from
         self.epsilon: float | None = None
         self.epsilon_inv: float | None = None
         self._window_mean: float | None = None
@@ -90,6 +93,7 @@ class NdtPolicy(ThresholdPolicy):
         val = np.asarray(val_scores, dtype=np.float64).ravel()
         smoothed = np.fromiter((self._ewma_step(v) for v in val), dtype=np.float64, count=len(val))
         self._buffer = deque(smoothed[-self.window:], maxlen=self.window)
+        self._calibration_tail = np.asarray(smoothed[-self.window:], dtype=np.float64)
         self._stream = []
         self._trace_eps = []
         self._trace_inv = []
@@ -164,35 +168,59 @@ class NdtPolicy(ThresholdPolicy):
         return mask.astype(np.int32), trace
 
     def finalize(self, scores, predictions) -> np.ndarray:
-        """Pad, then prune, over the whole stream.
+        """The reported decisions: `telemanom`'s batch loop over the whole stream
+        (`Errors.process_batches`, `errors.py:111-153`).
 
-        Padding follows `telemanom`'s batch cadence (`errors.py:347-353`): at the end of each
-        `ndt_batch_size` batch, every point of the window up to that batch end is compared
-        with the threshold now in force, flagged points are padded `error_buffer` positions
-        each side with the padding clipped at the batch end, and only the batch's own points
-        are kept. An exceedance in an earlier batch can therefore pad into this one; a later
-        batch's cannot reach back.
+        At the end of each `ndt_batch_size` batch the trailing `ndt_window` smoothed values form
+        a window (the calibration tail first, then the stream). In it, in both directions, the
+        epsilon is searched afresh, every point at or above it is padded `error_buffer`
+        positions each side, and only the batch's own points are kept (`compare_to_epsilon`,
+        `errors.py:324-384`). Each direction's flagged stretches are then pruned against this
+        window's highest value that is flagged neither now nor by an earlier window
+        (`prune_anoms`, `errors.py:386-435`), and the two directions are united. An exceedance
+        in an earlier batch can pad into this one; a later batch's cannot reach back.
 
-        Pruning is one pass over the united mask, where `telemanom` prunes each direction
-        separately before uniting them (`errors.py:141-148`) — a documented simplification."""
+        Where this differs from `telemanom`: its guards against the raw channel's scale
+        (`errors.py:338-343`) and its first-window ignore (`errors.py:262-267,355-357`) need
+        the raw telemetry, which a score policy never sees; and `telemanom`'s last window
+        skips up to `batch_size - 1` points when the stream is not a whole number of batches,
+        where a final short batch is evaluated here like any other. Lone flagged points are
+        dropped at the end, as `telemanom` drops them from its reported sequences."""
         n = len(predictions)
-        smoothed = np.asarray(self._stream[-n:], dtype=np.float64)
-        eps = np.asarray(self._trace_eps[-n:], dtype=np.float64)
-        eps_inv = np.asarray(self._trace_inv[-n:], dtype=np.float64)
-        means = np.asarray(self._trace_mean[-n:], dtype=np.float64)
+        series = np.concatenate([self._calibration_tail, np.asarray(self._stream[-n:], dtype=np.float64)])
+        offset = len(self._calibration_tail)
 
-        padded = np.zeros(n, dtype=bool)
+        flagged = np.zeros(n, dtype=bool)
         for a in range(0, n, self.batch_size):
             b = min(a + self.batch_size, n)
-            lo = max(0, a - self.error_buffer)
-            window = smoothed[lo:b]
-            m = means[b - 1]
-            hit = np.flatnonzero((window >= eps[b - 1]) | (m + (m - window) >= eps_inv[b - 1]))
-            padded[a:b] = _padded_mask(hit, self.error_buffer, b - lo)[a - lo:]
-        padded = padded.astype(np.int32)
-        if not self.prune:
-            return padded
-        return prune_sequences(smoothed, padded, self.pruning)
+            hi = offset + b
+            lo = max(0, hi - self.window)
+            window = series[lo:hi]
+            first_kept = len(window) - (b - a)
+
+            earlier = np.zeros(len(window), dtype=bool)     # flagged by earlier windows
+            start = max(lo, offset)                         # stream positions 0..a-1 sit at offset..offset+a-1
+            earlier[start - lo:offset + a - lo] = flagged[start - offset:a]
+
+            mean = float(window.mean())
+            window_flags = np.zeros(len(window), dtype=bool)
+            for errors in (window, mean + (mean - window)):
+                mask = _padded_mask(np.flatnonzero(errors >= self._search(errors)), self.error_buffer, len(window))
+                mask[:first_kept] = False
+                if not mask.any():
+                    continue
+                if self.prune:
+                    rest = errors[~(earlier | mask)]
+                    mask = prune_sequences(errors, mask, self.pruning,
+                                           nominal_max=float(rest.max()) if rest.size else -1e6)
+                window_flags |= mask
+            flagged[a:b] = window_flags[first_kept:]
+        # What `telemanom` reports are the sequences of consecutive flagged points, and a lone point is
+        # not one (`errors.py:157-160`).
+        for start, end in get_anomaly_segments(flagged):
+            if end - start == 1:
+                flagged[start] = False
+        return flagged.astype(np.int32)
 
 
 def _padded_mask(indices: np.ndarray, half_width: int, n: int) -> np.ndarray:
@@ -209,33 +237,41 @@ def _padded_mask(indices: np.ndarray, half_width: int, n: int) -> np.ndarray:
     return mask
 
 
-def prune_sequences(errors: np.ndarray, predictions: np.ndarray, p: float) -> np.ndarray:
-    """Hundman's pruning: drop sequences whose maxima form a shallow descent.
+def prune_sequences(errors: np.ndarray, predictions: np.ndarray, p: float,
+                    nominal_max: float | None = None) -> np.ndarray:
+    """`telemanom`'s `ErrorWindow.prune_anoms` (`errors.py:386-435`): drop sequences whose
+    maxima form a shallow descent.
 
-    The sequence maxima are sorted descending, with the largest nominal value appended.
-    Walking down that list, a step-to-step decrease above `p` clears everything marked so
-    far — those sequences stay anomalous — and anything still marked when the walk ends is
-    reclassified as nominal.
+    The maxima of the flagged sequences (a lone flagged point is not a sequence,
+    `errors.py:304,375`) are sorted descending with the window's highest unflagged value
+    appended, `nominal_max`, by default the highest of `errors` where nothing is flagged.
+    Walking down that list, a relative step of `p` or more clears everything marked so far,
+    those sequences stay flagged; a smaller step marks the sequence at that rung; whatever is
+    still marked when the walk ends is reclassified as normal. With no sequence at all the
+    flags are returned unchanged; with some left, flagged points outside every remaining
+    sequence are dropped with them (`errors.py:427-435`).
     """
-    spans = get_anomaly_segments(predictions)
+    predictions = np.asarray(predictions)
+    spans = [(a, b) for a, b in get_anomaly_segments(predictions) if b - a > 1]
     if not spans:
         return predictions
 
     maxima = np.array([errors[a:b].max() for a, b in spans])
-    nominal = errors[predictions == 0]
-    tail = float(nominal.max()) if len(nominal) else 0.0
-    descending = np.append(np.sort(maxima)[::-1], tail)
+    if nominal_max is None:
+        nominal = errors[predictions == 0]
+        nominal_max = float(nominal.max()) if len(nominal) else 0.0
+    descending = np.append(np.sort(maxima)[::-1], nominal_max)
 
     marked: list[int] = []
-    for i in range(len(descending) - 1):
-        drop = (descending[i] - descending[i + 1]) / max(descending[i], 1e-12)
-        if drop > p:
-            marked = []
-        else:
-            marked.extend(int(j) for j in np.flatnonzero(maxima == descending[i]))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        for i in range(len(descending) - 1):
+            if (descending[i] - descending[i + 1]) / descending[i] < p:
+                marked.extend(int(j) for j in np.flatnonzero(maxima == descending[i]))
+            else:
+                marked = []
 
-    kept = predictions.copy()
-    for index in set(marked):
-        a, b = spans[index]
-        kept[a:b] = 0
+    kept = np.zeros_like(predictions)
+    for index, (a, b) in enumerate(spans):
+        if index not in set(marked):
+            kept[a:b] = 1
     return kept
