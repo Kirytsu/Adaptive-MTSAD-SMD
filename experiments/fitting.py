@@ -68,6 +68,11 @@ def score_detectors(detectors, views: dict, cfg: ExperimentConfig, alignments: d
         test_score, test_dim = detector.score(x_test)
         infer_ms[name] = (time.perf_counter() - t0) * 1000
 
+        # `cap_scores` makes these finite wherever they are used; say so once, as the stream does.
+        n_bad = sum(int(np.sum(~np.isfinite(s))) for s in (train_score, val_score, test_score))
+        if n_bad:
+            print(f"    [WARN] [{name}] {n_bad} non-finite offline scores were capped (`cap_scores`).")
+
         rows = alignments[name].rows
         scores[name] = {
             "train": rows(train_score),

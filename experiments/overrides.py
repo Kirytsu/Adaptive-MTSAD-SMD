@@ -31,7 +31,7 @@ def build_config(args: argparse.Namespace) -> ExperimentConfig:
         elif method in ("m2n2", "candi"):
             sets += [f"tta.method={method}", "tta.enabled=true"]
             if method == "candi":
-                # CANDI has no detrender; --detrend on or a --set below still overrides.
+                # CANDI has no detrender; the TTA manager refuses a CANDI config that asks for one.
                 sets.append("tta.detrend=false")
         else:
             raise SystemExit(f"--tta must be m2n2, candi or none, got {args.tta!r}")

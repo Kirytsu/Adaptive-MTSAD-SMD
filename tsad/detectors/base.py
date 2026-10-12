@@ -64,7 +64,12 @@ class EarlyStopping:
         self._state = None
 
     def step(self, epoch: int, loss: float, model) -> bool:
-        """Record one epoch; True when training should stop."""
+        """Record one epoch; True when training should stop. A non-finite loss raises: it never
+        counts as an improvement, so the run would end with nothing saved and the NaN weights
+        kept."""
+        if not np.isfinite(loss):
+            raise FloatingPointError(
+                f"the validation loss is {loss} at epoch {epoch}: the fit diverged")
         if loss < self.best_loss - self.min_delta:
             import copy
             self.best_loss, self.best_epoch, self.bad_epochs = loss, epoch, 0

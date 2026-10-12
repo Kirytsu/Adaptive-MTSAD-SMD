@@ -40,6 +40,10 @@ class TTAManager:
         self.calibration = calibration
         self.method = str(tta.method).lower()
         self.enabled = tta.enabled
+        if self.enabled and self.method == "candi" and tta.detrend:
+            raise ValueError(
+                "CANDI has no trend estimate (`reference/CANDI/tta/candi/adapter_candi.py` never "
+                "builds a Detrender); set tta.detrend=False, or the stream would feed one anyway.")
         self._strategies = {}
 
     @property

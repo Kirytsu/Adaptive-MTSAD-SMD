@@ -188,8 +188,8 @@ class USADDetector(Detector):
         loader = DataLoader(TensorDataset(x_flat), batch_size=batch_size, shuffle=True)
 
         # Two separate optimisers (M2N2 protocol — both optimise full model)
-        opt1 = optim.Adam(self.model_obj.parameters(), lr=lr)
-        opt2 = optim.Adam(self.model_obj.parameters(), lr=lr)
+        opt1 = optim.Adam(self.model_obj.parameters(), lr=lr, weight_decay=self.train.weight_decay)
+        opt2 = optim.Adam(self.model_obj.parameters(), lr=lr, weight_decay=self.train.weight_decay)
 
         for epoch in range(1, epochs + 1):
             epoch_l1 = epoch_l2 = 0.0
