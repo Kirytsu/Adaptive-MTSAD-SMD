@@ -22,6 +22,23 @@ class TTAUpdateResult:
     update_mask: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=bool))
 
 
+def clipped_sgd(params, clip_norm=None, **sgd):
+    """`torch.optim.SGD` that clips the gradient norm to `clip_norm` before every step (None:
+    plain SGD). `reference/CANDI/config.py:97-98` declares `GRADIENT_CLIP_NORM = 0.5` for the
+    test-time update; the CANDI paper states it and the released adapters never apply it."""
+    import torch
+
+    class ClippedSGD(torch.optim.SGD):
+        @torch.no_grad()
+        def step(self, closure=None):
+            if clip_norm is not None:
+                torch.nn.utils.clip_grad_norm_(
+                    [p for group in self.param_groups for p in group["params"]], clip_norm)
+            return super().step(closure)
+
+    return ClippedSGD(params, **sgd)
+
+
 class TTAStrategy(abc.ABC):
     """Base class for all TTA gating strategies.
 
@@ -32,11 +49,12 @@ class TTAStrategy(abc.ABC):
 
     def __init__(self, calibration_scores: np.ndarray, threshold: float = None,
                  lr: float = 0.001, momentum: float = 0.0, nesterov: bool = False,
-                 weight_decay: float = 0.0, **kwargs):
+                 weight_decay: float = 0.0, grad_clip: float | None = None, **kwargs):
         self.calibration_scores = np.asarray(calibration_scores, dtype=np.float32).ravel()
         self.threshold = threshold
         self.lr = lr
         self.momentum, self.nesterov, self.weight_decay = momentum, nesterov, weight_decay
+        self.grad_clip = grad_clip
         self._optimizers: Dict[str, object] = {}
 
     @abc.abstractmethod
@@ -96,8 +114,8 @@ class TTAStrategy(abc.ABC):
 
         name = detector.model_name
         if name not in self._optimizers:
-            self._optimizers[name] = torch.optim.SGD(
-                detector.model_obj.parameters(), lr=self.lr, momentum=self.momentum,
-                nesterov=self.nesterov, weight_decay=self.weight_decay,
+            self._optimizers[name] = clipped_sgd(
+                detector.model_obj.parameters(), self.grad_clip, lr=self.lr,
+                momentum=self.momentum, nesterov=self.nesterov, weight_decay=self.weight_decay,
             )
         return self._optimizers[name]

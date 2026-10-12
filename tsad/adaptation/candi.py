@@ -30,7 +30,7 @@ from scipy.stats import chi2
 
 from tsad.config import CandiConfig
 
-from .base import TTAStrategy, TTAUpdateResult
+from .base import TTAStrategy, TTAUpdateResult, clipped_sgd
 from .sana import SANA
 
 
@@ -213,9 +213,9 @@ class CANDIStrategy(TTAStrategy):
         config also declares `GRADIENT_CLIP=True, GRADIENT_CLIP_NORM=0.5`, but CANDI's own
         adapter (`tta/candi/adapter_candi.py`) never calls `clip_grad_norm_` — grepping the
         whole reference tree, that function is used exactly once, in an unrelated TSB-AD
-        model (Donut), never in CANDI's own training step. Dead config, same pattern as
-        USAD's unused `dsr: 5`; this project matches CANDI's actual behavior (no clip), not
-        its declared-but-unused setting. `lr` here (`self.lr`, from `cfg.candi.lr`) is this
+        model (Donut), never in CANDI's own training step. The paper states the clip, so
+        `cfg.grad_clip` applies it (`clipped_sgd`); None, the default, matches the released
+        code's behavior. `lr` here (`self.lr`, from `cfg.candi.lr`) is this
         project's own value, not `config.py`'s `BASE_LR=1e-4` default — CANDI's own SMD
         scripts never run at that default either, every one overrides it per machine/alpha
         (`scripts/SMD_*/*.sh`, values 0.001-0.1). With SANA attached, "whatever is still
@@ -224,8 +224,8 @@ class CANDIStrategy(TTAStrategy):
         name = detector.model_name
         if name not in self._optimizers:
             params = [p for p in detector.trainable_parameters() if p.requires_grad]
-            self._optimizers[name] = torch.optim.SGD(
-                params, lr=self.lr, momentum=0.9, nesterov=True,
+            self._optimizers[name] = clipped_sgd(
+                params, self.cfg.grad_clip, lr=self.lr, momentum=0.9, nesterov=True,
                 weight_decay=self.cfg.weight_decay,
             )
         return self._optimizers[name]

@@ -100,7 +100,8 @@ class TTAManager:
             if self.tta.protocol == "candi":
                 # `reference/CANDI/config.py:90-98`; weight decay is the one CANDI section value.
                 kwargs |= {"momentum": 0.9, "nesterov": True,
-                           "weight_decay": self.candi.weight_decay}
+                           "weight_decay": self.candi.weight_decay,
+                           "grad_clip": self.candi.grad_clip}
             return M2N2Strategy(cal.point_scores, threshold=cal.gate_tau, **kwargs)
         if self.method == "candi":
             # CANDI curates whole windows, so it sees window-mean scores even when the

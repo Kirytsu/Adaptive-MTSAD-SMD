@@ -145,6 +145,10 @@ class CandiConfig:
     min_samples: int = 16         # buffer before an update runs
     steps: int = 5                # optimizer steps per update
     gating_init: float = 0.5      # SANA's initial gate
+    # Gradient-norm clip on the test-time update. The paper states 0.5; the released code declares
+    # it (`reference/CANDI/config.py:97-98`) and never applies it. None keeps the thesis grid
+    # unclipped; the reproduction preset sets the paper's value.
+    grad_clip: float | None = None
     anomaly_ratio: float = 5.0    # percent of validation scores forming the hard set
     chi2_level: float = 0.05      # admission level for the Mahalanobis test
 

@@ -24,6 +24,9 @@ from tsad.config import (
 WINDOW, STRIDE, BATCH, LATENT = 10, 1, 256, 128
 MACHINES = ("1-7", "1-8", "2-1", "2-4", "3-2")
 ALPHAS = (0.5, 1.0, 5.0)
+# The paper's appendix states gradient clipping at norm 0.5 for the test-time update; the released
+# code declares it and never applies it (`reference/CANDI/config.py:97-98`). The paper wins here.
+GRAD_CLIP = 0.5
 
 # scripts/SMD_<machine>/SMD_<machine>_alpha_<alpha>.sh: (lr, steps, gating_init) per pair.
 _TUNED = {
@@ -98,6 +101,7 @@ def build(machine: str, alpha: float, seed: int = 0, use_fpm: bool = True,
         cfg,
         tta=TTAConfig(method="candi", enabled=True, lr=tuned["lr"], detrend=False),
         candi=CandiConfig(use_fpm=use_fpm, use_sana=use_sana, batch_size=BATCH, lr=tuned["lr"],
+                          grad_clip=GRAD_CLIP,
                           steps=tuned["steps"], gating_init=tuned["gating_init"],
                           anomaly_ratio=alpha),
         scenarios=["s1", "s2"],
@@ -127,6 +131,7 @@ def build_m2n2(machine: str, alpha: float, lr: float, gamma: float, seed: int = 
         _base(machine, seed, alpha),
         tta=TTAConfig(method="m2n2", enabled=True, protocol="candi", lr=lr, gamma=gamma,
                       detrend=True, batch_size=BATCH),
+        candi=CandiConfig(batch_size=BATCH, grad_clip=GRAD_CLIP, anomaly_ratio=alpha),
         scenarios=["s1", "s2"],
     )
 
