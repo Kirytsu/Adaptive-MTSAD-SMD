@@ -14,7 +14,7 @@ Sources, all under `reference/CANDI/`:
     config.py   window, batch, epochs and optimizer defaults no script overrides.
     threshold.py:32   F1 at `np.percentile(val_scores, 100 - alpha)`.
 
-Usage: `from experiments.repro.repro_candi import build; build("2-1", 5.0)`.
+Usage: `from tsad.configs.repro_candi import build; build("2-1", 5.0)`.
 """
 from tsad.config import (
     CandiConfig, DataConfig, ExperimentConfig, MLPParams, ModelConfig, PreprocessConfig,
@@ -64,6 +64,9 @@ PAPER_TABLE2_ALPHA5 = {
 
 def _base(machine: str, seed: int, alpha: float) -> ExperimentConfig:
     return ExperimentConfig(
+        # Own folder under `runs/`, one per alpha and seed, so a reproduction never shares paths
+        # with the thesis cells (`runs/SMD/<machine>/mlp/...`).
+        run_group=f"repro_candi/alpha{alpha:g}_seed{seed}",
         data=DataConfig(dataset="SMD", machines=[machine]),
         preprocess=PreprocessConfig(window=WINDOW, stride_train=STRIDE, stride_test=STRIDE,
                                     scaler="standard"),
@@ -129,6 +132,7 @@ def build_m2n2(machine: str, alpha: float, lr: float, gamma: float, seed: int = 
 
     return dataclasses.replace(
         _base(machine, seed, alpha),
+        run_group=f"repro_candi/m2n2_alpha{alpha:g}_seed{seed}_lr{lr:g}_gamma{gamma:g}",
         tta=TTAConfig(method="m2n2", enabled=True, protocol="candi", lr=lr, gamma=gamma,
                       detrend=True, batch_size=BATCH),
         candi=CandiConfig(batch_size=BATCH, grad_clip=GRAD_CLIP, anomaly_ratio=alpha),

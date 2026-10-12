@@ -11,12 +11,12 @@ from tsad.config import RUNS_DIR, ExperimentConfig
 
 
 class RunFolder:
-    """`runs/<dataset>/<machine>/<sorted_model_tag>[/<tta_method>][/detrend]`, created on
-    construction with the resolved `config.json` written beside the results."""
+    """`runs/[<run_group>/]<dataset>/<machine>/<sorted_model_tag>[/<tta_method>][/detrend]`,
+    created on construction with the resolved `config.json` written beside the results."""
 
     def __init__(self, dataset: str, machine: str, model_names: list, cfg: ExperimentConfig):
         model_tag = "_".join(sorted(m.lower() for m in model_names))
-        path = RUNS_DIR / dataset / machine / model_tag
+        path = RUNS_DIR / cfg.run_group / dataset / machine / model_tag   # an empty group adds nothing
         if cfg.tta.enabled:
             path = path / cfg.tta.method.lower()
         # Detrending changes the numbers, so it must not share a directory with a run

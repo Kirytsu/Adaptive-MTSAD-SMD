@@ -261,4 +261,7 @@ class ExperimentConfig:
     candi: CandiConfig = field(default_factory=CandiConfig)
     threshold: ThresholdConfig = field(default_factory=ThresholdConfig)
     scenarios: list = field(default_factory=lambda: ["s1"])
+    # A sub-folder of `runs/` this config's runs go under, so a run that must not share paths with
+    # the thesis cells (the reproduction presets) has its own. Empty: `runs/<dataset>/<machine>/...`.
+    run_group: str = ""
     models: dict = field(default_factory=dict)  # name -> ModelConfig
