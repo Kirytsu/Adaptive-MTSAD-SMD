@@ -43,7 +43,7 @@ def run_s3_threshold(detectors: List[Detector], n_windows: int, scores: dict, tr
             train_s=train_s[name],
             update_s=0.0,
             infer_ms=infer_ms[name],
-            tta_contamination=0.0,
+            anomalies_trained_on=0.0,
             update_ratio=0.0,
             prediction_dyn=final_preds,
             threshold_trace=final_ths,

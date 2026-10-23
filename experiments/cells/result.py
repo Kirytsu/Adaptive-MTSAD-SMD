@@ -41,11 +41,6 @@ class Scenario(str, Enum):
         copy holds the same test scores as S1's (it walks S1's stored scores) beside its own cell."""
         return self in (Scenario.S1, Scenario.S3)
 
-    @property
-    def streams_threshold(self) -> bool:
-        """A streaming policy predicts per window (S3, S4); S1/S2 threshold post-hoc."""
-        return self in (Scenario.S3, Scenario.S4_GATE)
-
 
 @dataclass(frozen=True)
 class CellResult:
@@ -64,7 +59,7 @@ class CellResult:
     train_s: float
     update_s: float
     infer_ms: float
-    tta_contamination: float
+    anomalies_trained_on: float     # share of the stream's anomalous windows the update trained on
     update_ratio: float
     prediction_dyn: Optional[np.ndarray] = None
     threshold_trace: Optional[np.ndarray] = None

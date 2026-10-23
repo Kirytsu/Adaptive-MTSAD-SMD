@@ -144,17 +144,21 @@ def debug_metrics(
     y_true: np.ndarray,
     prediction: np.ndarray,
     anomaly_score: np.ndarray,
-    tta_contamination: float = 0.0,
+    anomalies_trained_on: float = 0.0,
     update_ratio: float = 0.0,
 ) -> dict:
-    """Diagnostics that explain a row without being part of the claim."""
+    """Diagnostics that explain a row without being part of the claim. The two shares that depend on the labels are taken per
+    true anomaly, not per test window: anomalies are a few percent of the stream, so a share of all windows hides them."""
     y_true = np.asarray(y_true).astype(np.int32)
     prediction = np.asarray(prediction).astype(np.int32)
     anomaly_score = np.asarray(anomaly_score, dtype=np.float32)
 
     return {
         "Sep_Gap": separation(y_true, anomaly_score),
-        "TTA_Contamination": float(tta_contamination),
+        # Share of the stream's anomalous windows the adaptation trained on (0 when nothing adapts).
+        "Anomalies_Trained_On": float(anomalies_trained_on),
+        # Share of all stream windows the adaptation trained on.
         "Update_Ratio": float(update_ratio),
-        "Prediction_Anom_Rate": float(np.mean(prediction)) if len(prediction) else 0.0,
+        # Windows the threshold flagged per true anomalous window: 1 flags as many as there are anomalies, above 1 over-alarms.
+        "Flagged_per_Anomaly": float(prediction.sum() / y_true.sum()) if y_true.sum() else float("nan"),
     }

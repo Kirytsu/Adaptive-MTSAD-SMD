@@ -13,12 +13,16 @@ from .gpd import fit_gpd, gpd_quantile
 
 
 class QuantilePolicy(ThresholdPolicy):
-    """The naive static threshold: the (1 - cfg.target_fpr) quantile of validation scores."""
+    """The naive static threshold: the (1 - target_fpr) quantile of validation scores.
 
-    def __init__(self, cfg: ThresholdConfig):
+    `target_fpr` is `cfg.target_fpr` for the generic "quantile" entry; an explicit "q95" entry
+    carries its own level, so one run can hold several quantile rows beside POT and the oracle.
+    """
+
+    def __init__(self, cfg: ThresholdConfig, target_fpr: float | None = None):
         super().__init__(cfg)
-        self.target_fpr = cfg.target_fpr
-        self.name = quantile_name(cfg.target_fpr)   # "q99" at 0.01: the name rows and folders carry
+        self.target_fpr = cfg.target_fpr if target_fpr is None else target_fpr
+        self.name = quantile_name(self.target_fpr)   # "q99" at 0.01: the name rows and folders carry
 
     def calibrate(self, val_scores, test_scores=None, test_labels=None) -> float:
         val = np.asarray(val_scores, dtype=np.float64).ravel()

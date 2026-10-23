@@ -63,7 +63,7 @@ class _UpdateStats:
 
     @property
     def contamination(self) -> float:
-        """Share of the selected updates that were anomalous (the `TTA_Contamination` column)."""
+        """Share of the selected updates that were anomalous (a log line only; the CSV column is `Anomalies_Trained_On`)."""
         return self.contaminated / self.selected if self.selected > 0 else 0.0
 
     @property
@@ -85,6 +85,7 @@ def run_streaming(
     batch_size: int,
     tta_manager=None,
     policies: dict = None,
+    gate_policies: dict = None,
 ) ->list[CellResult]:
     """
     Stream the test windows through every detector once, in batches of `batch_size`.
@@ -104,6 +105,9 @@ def run_streaming(
     policies : dict or None
         Model name -> the streaming `ThresholdPolicy` the runner calibrated for it.
         None switches the streaming threshold off (S2).
+    gate_policies : dict or None
+        S4-gate only: a second set of policies whose decisions, instead of `policies`', gate the
+        update; `policies` still makes the reported predictions. None: `policies` does both.
     """
     if policies is not None and not policies:
         raise ValueError("A streaming threshold needs a calibrated policy per model.")
@@ -164,7 +168,8 @@ def run_streaming(
             # a cell that does not adapt (S3) never feeds it: its trend stays zero and the
             # detector scores exactly as it does offline. Under `tta.protocol="candi"` the batch
             # is scored first and observed just before its update (`predictor.py:78-84`).
-            if tta_manager is not None and not tta_manager.observe_after_score:
+            gated_trend = tta_manager is not None and tta_manager.detrend_gated
+            if tta_manager is not None and not tta_manager.observe_after_score and not gated_trend:
                 detector.observe(input_x)
 
             t0 = time.perf_counter()
@@ -178,12 +183,15 @@ def run_streaming(
             if batch_dims is not None:
                 streaming_dims[name].append(batch_dims)
 
-            batch_preds = None
+            batch_preds = gate_preds = None
             if policies is not None:
                 batch_preds, batch_th_trace = policies[name].predict(
                     alignments[name].rows(batch_scores))
                 streaming_preds[name].append(batch_preds)
                 streaming_ths[name].append(batch_th_trace)
+                gate_preds = batch_preds
+                if gate_policies is not None:
+                    gate_preds, _ = gate_policies[name].predict(alignments[name].rows(batch_scores))
 
             if tta_manager is None:
                 continue
@@ -196,14 +204,19 @@ def run_streaming(
             # is what a window-level threshold claims, and tiled timestep decisions keep theirs.
             external_mask = None
             if policies is not None:
-                normal = (np.asarray(batch_preds).reshape(-1) == 0)
+                normal = (np.asarray(gate_preds).reshape(-1) == 0)
                 external_mask = np.broadcast_to(
                     normal.reshape(len(input_x), -1), (len(input_x), window)).copy()
-            if tta_manager.observe_after_score:
-                detector.observe(input_x)
-            update_result = tta_manager.update(
-                detector, input_x, cap_scores(detector.point_scores(input_x)), external_mask=external_mask
-            )
+            if gated_trend:
+                # Gate first, then the trend and the update both take that mask: a rejected window moves neither.
+                point_scores = cap_scores(detector.point_scores(input_x))
+                external_mask = tta_manager.gate(detector, point_scores, external_mask)
+                detector.observe(input_x, external_mask)
+            else:
+                if tta_manager.observe_after_score:
+                    detector.observe(input_x)
+                point_scores = cap_scores(detector.point_scores(input_x))
+            update_result = tta_manager.update(detector, input_x, point_scores, external_mask=external_mask)
             if update_result is not None:
                 stats[name].add(update_result, batch_labels)
 
@@ -222,15 +235,15 @@ def run_streaming(
         line = f"  - [{name}] {tag}"
         if tta_manager is not None:
             line += (f" Update_Ratio={model_stats.update_ratio:.2%}"
-                     f" | TTA_Contamination={model_stats.contamination:.2%}"
-                      f" | Anomalies_Admitted={model_stats.anomalies_admitted:.2%}")
+                     f" | Contamination={model_stats.contamination:.2%}"
+                      f" | Anomalies_Trained_On={model_stats.anomalies_admitted:.2%}")
         if policies is not None:
             final_ths = np.concatenate(streaming_ths[name])
             final_preds = policies[name].finalize(
                 final_scores, np.concatenate(streaming_preds[name])
             )
             line += (f"{' |' if tta_manager is not None else ''}"
-                     f" DynTh Mean={np.mean(final_ths):.4f} | Anom Rate={np.mean(final_preds):.2%}")
+                     f" DynTh Mean={np.mean(final_ths):.4f} | Flag Rate={np.mean(final_preds):.2%}")
         print(line)
         if n_capped[name]:
             print(f"    [WARN] {n_capped[name]} non-finite scores were capped (`cap_scores`).")
@@ -250,7 +263,7 @@ def run_streaming(
             train_s=train_s[name],
             update_s=model_stats.elapsed_s,
             infer_ms=infer_ms[name],
-            tta_contamination=model_stats.contamination,
+            anomalies_trained_on=model_stats.anomalies_admitted,
             update_ratio=model_stats.update_ratio,
             prediction_dyn=final_preds,
             threshold_trace=final_ths,

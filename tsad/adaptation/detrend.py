@@ -25,10 +25,21 @@ class Detrender(nn.Module):
         self.mean = nn.Parameter(torch.zeros(1, 1, num_features), requires_grad=False)
 
     @torch.no_grad()
-    def observe(self, x: torch.Tensor) -> None:
-        """Fold one batch into the estimate: `mean <- gamma * mean + (1 - gamma) * mu`."""
+    def observe(self, x: torch.Tensor, mask: torch.Tensor | None = None) -> None:
+        """Fold one batch into the estimate: `mean <- gamma * mean + (1 - gamma) * mu`.
+
+        With a `mask` (one flag per position, `x.shape[:-1]`) `mu` is the mean over the passing positions only, so a
+        window the gate rejected does not move the trend; a batch where nothing passed leaves it where it was. M2N2
+        folds the whole batch (`mask=None`)."""
         dims = tuple(range(0, x.ndim - 1))
-        mu = torch.mean(x, dim=dims, keepdim=True).detach()
+        if mask is None:
+            mu = torch.mean(x, dim=dims, keepdim=True).detach()
+        else:
+            keep = mask.to(device=x.device, dtype=x.dtype).unsqueeze(-1)
+            n = keep.sum()
+            if n == 0:
+                return
+            mu = ((x * keep).sum(dim=dims, keepdim=True) / n).detach()
         self.mean.lerp_(mu, 1.0 - self.gamma)
 
     def normalize(self, x: torch.Tensor) -> torch.Tensor:

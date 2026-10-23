@@ -25,7 +25,7 @@ import pandas as pd
 
 GROUP_KEYS = ["Scenario", "Model", "Threshold", "Threshold_Type"]
 _RANKING_METRICS = ["AUROC", "AUPRC"]
-_MEAN_METRICS = ["F1", "Precision", "Recall", "F1_PA", "Event_Recall", "Avg_Delay",
+_MEAN_METRICS = ["F1", "Precision", "Recall", "F1_PA", "Avg_Delay",
                  "Test_Normal_FPR"] + _RANKING_METRICS
 
 

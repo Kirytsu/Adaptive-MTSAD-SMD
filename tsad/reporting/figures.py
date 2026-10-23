@@ -156,6 +156,64 @@ def plot_score_timeline(score_train, score_test, label_test, threshold, meta=Non
               f"(max {full_scores.max():.3g}); their markers sit on the top edge.")
     return fig
 
+def plot_adaptation_timeline(score_train, score_test, score_baseline, label_test, threshold,
+                             meta=None, threshold_trace=None):
+    """Test scores before (the frozen model, S1's) and after adaptation on one axis, with the last
+    train scores, the ground-truth shading and the threshold. For the cells that adapt (S2, S4):
+    the gap between the two test traces is what the update changed. Same axis rules as
+    `plot_score_timeline`. Returns the `Figure`, or `None` when there is nothing to plot."""
+    score_test = np.asarray(score_test)
+    score_baseline = np.asarray(score_baseline)
+    if len(score_test) == 0 or len(score_baseline) != len(score_test):
+        return None
+    train = np.zeros(0) if score_train is None else np.asarray(score_train)
+    train = train[-max(1, len(score_test) // TRAIN_TAIL_DIVISOR):]
+    n_train, n_test = len(train), len(score_test)
+    meta = meta or {}
+    every = np.concatenate([train, score_baseline, score_test])
+
+    fig, ax = plt.subplots(figsize=(10, 5.8), layout="constrained")
+    ax.grid(True, alpha=0.2, linestyle='--', zorder=0)
+    for i, (start_i, end_i) in enumerate(get_anomaly_segments(np.asarray(label_test))):
+        ax.axvspan(n_train + start_i, n_train + end_i, facecolor='#FF0000', alpha=0.18,
+                   linewidth=0, label='Ground-truth anomaly' if i == 0 else "", zorder=1)
+    if n_train:
+        ax.plot(range(n_train), train, color='#1565C0', alpha=0.4, linewidth=0.8,
+                label='Train score (tail)', zorder=2)
+        ax.axvline(n_train, color='green', linewidth=2, alpha=0.5,
+                   label='End of train / start of test', zorder=3)
+    x = np.arange(n_train, n_train + n_test)
+    ax.plot(x, score_baseline, color='#1565C0', alpha=0.75, linewidth=1.0,
+            label='Test score (no adaptation)', zorder=2)
+    ax.plot(x, score_test, color='#FF8F00', alpha=0.9, linewidth=1.0,
+            label='Test score (with adaptation)', zorder=3)
+
+    top = float(np.quantile(every, Y_TOP_QUANTILE))
+    if threshold_trace is not None and len(threshold_trace) == n_test:
+        trace = np.full(n_train + n_test, np.nan)
+        trace[n_train:] = threshold_trace
+        ax.plot(trace, color='black', linestyle='--', linewidth=1.6, alpha=0.85,
+                label='Threshold (streaming)', zorder=4)
+        top = max(top, float(np.quantile(threshold_trace, Y_TOP_QUANTILE)))
+    elif threshold is not None and 0 <= threshold <= 3 * top:
+        ax.axhline(threshold, color='black', linestyle='--', linewidth=1.8, alpha=0.9,
+                   label=f'Threshold ({threshold:.4g})', zorder=4)
+        top = max(top, float(threshold))
+    top *= 1.15
+    bulk = max(float(np.quantile(every, 0.9)), 1e-12)
+    heavy = top > SYMLOG_RATIO * bulk
+    if heavy:
+        ax.set_yscale('symlog', linthresh=bulk, linscale=2)
+    ax.set_xlim(0, n_train + n_test)
+    ax.set_ylim(min(0.0, float(every.min())), top)
+    ax.set_xlabel("Timestep (train tail, then test)", fontsize=11)
+    ax.set_ylabel("Anomaly score (log scale)" if heavy else "Anomaly score", fontsize=11)
+    fig.suptitle("Anomaly Score Before and After Adaptation", fontsize=13, fontweight="bold")
+    ax.set_title(run_title(meta), fontsize=10, loc="left")
+    ax.legend(loc='upper center', bbox_to_anchor=(0.5, -0.13), ncols=3, fontsize=9, frameon=False)
+    return fig
+
+
 def plot_ranking_curves(anomaly_score, label, title=None):
     """Two threshold-free views of how well the scores separate anomalies from normal
     points, side by side: the precision-recall curve (AUPRC) and the ROC curve (AUROC).
@@ -233,7 +291,8 @@ def plot_feature_importance(dim_score, prediction, label, meta=None, top_n=10): 
     return fig
 
 def run_visual_suite(anomaly_score, label, prediction, threshold, meta=None,
-                     anomaly_score_train=None, dim_score=None, threshold_trace=None) -> dict:
+                     anomaly_score_train=None, dim_score=None, threshold_trace=None,
+                     baseline_score=None) -> dict:
     """
     Builds the research visualization suite: one composite score-timeline figure, the PR
     curve, and feature attribution when a detector reports per-feature scores. `meta` is a
@@ -258,6 +317,13 @@ def run_visual_suite(anomaly_score, label, prediction, threshold, meta=None,
                               meta=meta, threshold_trace=threshold_trace)
     if fig is not None:
         figures["score_timeline"] = fig
+
+    # Only the cells that adapt pass `baseline_score`: the frozen model's test scores, beside the adapted ones.
+    if baseline_score is not None:
+        fig = plot_adaptation_timeline(anomaly_score_train, anomaly_score, baseline_score, label, threshold,
+                                       meta=meta, threshold_trace=threshold_trace)
+        if fig is not None:
+            figures["score_timeline_adapted"] = fig
 
     # 3. The curves do not depend on the threshold; every figure carries the same header.
     header = run_title(meta)

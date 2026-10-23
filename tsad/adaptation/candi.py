@@ -30,7 +30,7 @@ from scipy.stats import chi2
 
 from tsad.config import CandiConfig
 
-from .base import TTAStrategy, TTAUpdateResult, clipped_sgd
+from .base import TTAStrategy, TTAUpdateResult
 from .sana import SANA
 
 
@@ -65,23 +65,28 @@ class ReferenceSets:
         cov_inv = np.linalg.pinv(np.atleast_2d(cov), rtol=128 * np.finfo(np.float32).eps)
         return cls(hard, moderate, representations, cov_inv)
 
-    def admits(self, representations, which: str, level: float) -> np.ndarray:
-        """True where a representation is within `chi2(level)` of any reference window."""
+    def distance(self, representations, which: str) -> np.ndarray:
+        """Squared Mahalanobis distance from each representation to its nearest `which` reference window."""
         reference = self.representations[
             self.hard_indices if which == "hard" else self.moderate_indices
         ]
         query = np.asarray(representations, dtype=np.float64)
         if len(reference) == 0:
-            return np.zeros(len(query), dtype=bool)
+            return np.full(len(query), np.inf)
 
         # (q - r)' C (q - r) for every pair, expanded into matrix products: the reference's
         # (B, R, D) difference tensor is about 600 MB per batch at SMD's size and its einsum
         # runs minutes per batch on CPU. Right for a covariance that is not symmetric too.
         cov_inv = self.cov_inv
-        distance = ((query @ cov_inv * query).sum(axis=1)[:, None]
-                    + (reference @ cov_inv * reference).sum(axis=1)[None, :]
-                    - query @ (cov_inv + cov_inv.T) @ reference.T)
-        return (distance < chi2.ppf(level, df=query.shape[1])).any(axis=1)
+        return ((query @ cov_inv * query).sum(axis=1)[:, None]
+                + (reference @ cov_inv * reference).sum(axis=1)[None, :]
+                - query @ (cov_inv + cov_inv.T) @ reference.T).min(axis=1)
+
+    def admits(self, representations, which: str, level: float) -> np.ndarray:
+        """True where a representation is within the cut-off of some `which` reference window: `chi2(level)`
+        with the latent's dimension, as the paper has it."""
+        query = np.asarray(representations, dtype=np.float64)
+        return self.distance(query, which) < chi2.ppf(level, df=query.shape[1])
 
 
 class CANDIStrategy(TTAStrategy):
@@ -91,16 +96,6 @@ class CANDIStrategy(TTAStrategy):
     def __init__(self, calibration_scores, cfg: CandiConfig, detector, val_inputs,
                  val_scores, threshold: float = None, **kwargs):
         super().__init__(calibration_scores=calibration_scores, threshold=threshold, **kwargs)
-        # CANDI sets its own curation threshold, and ties it to the same `anomaly_ratio`
-        # that defines the hard reference set: the (100 - ratio)th percentile of the
-        # validation scores (`reference/CANDI/threshold.py:29-32`, ratio 0.5). It is the
-        # method's own parameter, not the reported threshold — those still come from the
-        # scenario's policy.
-        self.threshold = float(
-            threshold if threshold is not None
-            else np.percentile(np.asarray(val_scores, dtype=np.float64),
-                               100.0 - cfg.anomaly_ratio)
-        )
         self.cfg = cfg
         self.min_samples = cfg.min_samples
         self.steps = cfg.steps
@@ -111,9 +106,18 @@ class CANDIStrategy(TTAStrategy):
         # the freshly attached `sana_in`, the same space the test windows are measured in.
         if cfg.use_sana:
             detector.attach_side_networks(SANA, gating_init=cfg.gating_init)
-        self.references = ReferenceSets.build(
-            val_scores, detector.representations(val_inputs), cfg.anomaly_ratio
+        # CANDI sets its own curation threshold, and ties it to the same `anomaly_ratio`
+        # that defines the hard reference set: the (100 - ratio)th percentile of the
+        # validation scores (`reference/CANDI/threshold.py:29-32`, ratio 0.5). It is the
+        # method's own parameter, not the reported threshold — those still come from the
+        # scenario's policy.
+        self.threshold = float(
+            threshold if threshold is not None
+            else np.percentile(np.asarray(val_scores, dtype=np.float64),
+                               100.0 - cfg.anomaly_ratio)
         )
+        val_representations = detector.representations(val_inputs)
+        self.references = ReferenceSets.build(val_scores, val_representations, cfg.anomaly_ratio)
         self._detector = detector
         self._last_masks = (np.zeros(0, bool), np.zeros(0, bool))
         self._buffers: dict[str, list[np.ndarray]] = {"hard": [], "moderate": []}
@@ -196,10 +200,11 @@ class CANDIStrategy(TTAStrategy):
         """`cudnn.flags(enabled=False)` works around the same CUDA LSTM/GRU-in-eval-mode
         restriction `Detector.masked_tta_update` disables it for: the backbone is frozen
         (`eval()`) while SANA learns, and cudnn refuses to backward through an RNN held in
-        eval mode. Forces the generic autograd path for this call only; changes nothing for
-        non-recurrent detectors or the computed gradient."""
+        eval mode. It is switched off only for a backbone that holds a recurrent layer; the
+        gradient is the same either way, and SANA's Conv1d runs faster with cudnn."""
         optimizer = self.optimizer_for(detector)
-        with torch.backends.cudnn.flags(enabled=False):
+        recurrent = any(isinstance(m, torch.nn.RNNBase) for m in detector.model_obj.modules())
+        with torch.backends.cudnn.flags(enabled=not recurrent):
             for _ in range(self.steps):
                 optimizer.zero_grad()
                 detector.adaptation_loss(batch).backward()
@@ -209,13 +214,10 @@ class CANDIStrategy(TTAStrategy):
         """SGD with momentum and Nesterov, over whatever is still trainable.
 
         `reference/CANDI/config.py`: momentum 0.9, Nesterov, weight decay 1e-4 — all applied
-        below (`cfg.weight_decay`, `models/optimizer.py:9-16`). The
-        config also declares `GRADIENT_CLIP=True, GRADIENT_CLIP_NORM=0.5`, but CANDI's own
-        adapter (`tta/candi/adapter_candi.py`) never calls `clip_grad_norm_` — grepping the
-        whole reference tree, that function is used exactly once, in an unrelated TSB-AD
-        model (Donut), never in CANDI's own training step. The paper states the clip, so
-        `cfg.grad_clip` applies it (`clipped_sgd`); None, the default, matches the released
-        code's behavior. `lr` here (`self.lr`, from `cfg.candi.lr`) is this
+        below (`cfg.weight_decay`, `models/optimizer.py:9-16`). The config also declares
+        `GRADIENT_CLIP=True, GRADIENT_CLIP_NORM=0.5`, and the CANDI paper states the clip, but CANDI's
+        own adapter (`tta/candi/adapter_candi.py`) never calls `clip_grad_norm_`, so none is applied
+        here either. `lr` here (`self.lr`, from `cfg.candi.lr`) is this
         project's own value, not `config.py`'s `BASE_LR=1e-4` default — CANDI's own SMD
         scripts never run at that default either, every one overrides it per machine/alpha
         (`scripts/SMD_*/*.sh`, values 0.001-0.1). With SANA attached, "whatever is still
@@ -224,8 +226,8 @@ class CANDIStrategy(TTAStrategy):
         name = detector.model_name
         if name not in self._optimizers:
             params = [p for p in detector.trainable_parameters() if p.requires_grad]
-            self._optimizers[name] = clipped_sgd(
-                params, self.cfg.grad_clip, lr=self.lr, momentum=0.9, nesterov=True,
+            self._optimizers[name] = torch.optim.SGD(
+                params, lr=self.lr, momentum=0.9, nesterov=True,
                 weight_decay=self.cfg.weight_decay,
             )
         return self._optimizers[name]

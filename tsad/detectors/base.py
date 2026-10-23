@@ -1,4 +1,5 @@
 import abc
+import functools
 from enum import Enum
 
 import numpy as np
@@ -123,6 +124,38 @@ class Detector(abc.ABC):
 
     score_direction: str = "higher_is_worse"
     score_resolution: ScoreResolution = ScoreResolution.WINDOW
+    # Set once per run by `set_score_protocol` (`ExperimentConfig.score_protocol`); a detector never chooses it.
+    score_protocol: str = "per_position"
+
+    def __init_subclass__(cls, **kwargs):
+        """Make `score` honour `score_protocol` for every detector, so none implements the protocol itself: under
+        "window_mean" a detector that scores per window position reports the mean over the window."""
+        super().__init_subclass__(**kwargs)
+        own = cls.__dict__.get("score")
+        if own is None:
+            return
+
+        @functools.wraps(own)
+        def score(self, x_seq, *args, **kw):
+            result = own(self, x_seq, *args, **kw)
+            if self.score_protocol == "window_mean" and np.ndim(result.scores) == 2:
+                result = result._replace(scores=np.asarray(result.scores).mean(axis=1))
+            return result
+
+        cls.score = score
+
+    def set_score_protocol(self, protocol: str) -> None:
+        """Report at `protocol`'s grain. "window_mean" scores are one per window (the mean of its position scores) and are evaluated against window
+        labels at any stride, whatever grain the detector computes at; "per_position" leaves the detector at its own
+        grain, evaluated on the last row of each window."""
+        if protocol not in ("per_position", "window_mean"):
+            raise ValueError(f"Unknown score protocol {protocol!r}; expected 'per_position' or 'window_mean'.")
+        self.score_protocol = protocol
+        if protocol == "window_mean":
+            self.score_resolution = ScoreResolution.WINDOW_NATIVE
+        else:
+            self.__dict__.pop("score_resolution", None)      # back to the class's own grain
+
     def __init__(self, model_name: str, params: ModelParams, train: TrainConfig, tta: TTAConfig):
         self.model_name = model_name
         self.params = params
@@ -148,17 +181,19 @@ class Detector(abc.ABC):
         from tsad.config import DEVICE
         self.detrender = Detrender(n_feat, gamma=self.tta.gamma).to(DEVICE)
 
-    def observe(self, x_seq) -> None:
+    def observe(self, x_seq, mask=None) -> None:
         """Fold one incoming batch into the trend estimate, before it is scored.
 
         M2N2 does this once per batch at the top of its online loop
-        (`reference/M2N2/Exp/MLP.py:196`), and never during training.
+        (`reference/M2N2/Exp/MLP.py:196`), and never during training. `mask` (one flag per window position)
+        folds only the positions the gate passed (`tta.detrend_gated`); None folds the whole batch.
         """
         if self.detrender is None:
             return
         import torch
         from tsad.config import DEVICE
-        self.detrender.observe(torch.as_tensor(np.asarray(x_seq, dtype=np.float32)).to(DEVICE))
+        keep = None if mask is None else torch.as_tensor(np.asarray(mask, dtype=bool)).to(DEVICE)
+        self.detrender.observe(torch.as_tensor(np.asarray(x_seq, dtype=np.float32)).to(DEVICE), keep)
 
     def detrend(self, x):
         """Subtract the current trend before reconstruction."""

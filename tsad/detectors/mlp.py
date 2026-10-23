@@ -63,15 +63,9 @@ class MLPModel(nn.Module):
 
 
 class MLPDetector(Detector):
-    """`score_protocol` picks whose evaluation convention this instance reports at:
-
-    - `"m2n2"` (default): `A = E.mean(dim=2)`, one score per position of each window
-      (`reference/M2N2/Exp/MLP.py`) — the thesis grid's protocol; the alignment keeps the
-      last position of each window when the windows overlap.
-    - `"candi"`: `score.mean(dim=(1, 2))`, one score per window
-      (`reference/CANDI/models/mlp/modeling_mlp.py:52`, `get_anomaly_scores`) — CANDI's own
-      protocol, valid at any stride because it is never expanded past the window it was
-      scored on.
+    """Reconstruction MLP (`reference/M2N2/models/MLP.py`). It scores per window position, `A = E.mean(dim=2)`
+    (`reference/M2N2/Exp/MLP.py`); under `ExperimentConfig.score_protocol="window_mean"` the base class reports the window
+    mean of those, which is `score.mean(dim=(1, 2))` (`reference/CANDI/models/mlp/modeling_mlp.py:52`).
     """
 
     score_resolution = ScoreResolution.TIMESTEP
@@ -86,9 +80,6 @@ class MLPDetector(Detector):
             latent_size=params.latent_dim,
         ).to(DEVICE)
         self.is_adaptive = True
-        self._score_protocol = params.score_protocol
-        if self._score_protocol == "candi":
-            self.score_resolution = ScoreResolution.WINDOW_NATIVE
 
     # ------------------------------------------------------------------
     # Reconstruction
@@ -131,9 +122,7 @@ class MLPDetector(Detector):
 
         def step(b):
             errors = (b - self._reconstruct(b)) ** 2
-            score = (errors.mean(dim=(1, 2)) if self._score_protocol == "candi"
-                      else errors.mean(dim=2))                         # (B,) or (B, W)
-            return score.cpu().numpy(), errors.mean(dim=1).cpu().numpy()  # dims: (B, D)
+            return errors.mean(dim=2).cpu().numpy(), errors.mean(dim=1).cpu().numpy()   # (B, W), dims (B, D)
 
         scores, dims = self.batched(x_seq, step)
         return ScoreResult(scores, dims)

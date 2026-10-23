@@ -21,6 +21,10 @@ class DspotPolicy(ThresholdPolicy):
     where `W` holds the last `d` values judged normal, so the reported threshold is
     `extreme_quantile + mean(W)` and follows a drifting stream.
 
+    Parameters as the thesis runs use them (`configs/thesis.py`): initial quantile 0.95
+    (`pot_init_quantile`), risk 0.01 (`target_fpr`), depth 1440 (`dspot_depth`, one day of SMD minutes). Calibrated on the validation
+    split only; the initial threshold t is never refreshed on the stream.
+
     Three divergences from the reference, all deliberate:
 
     - The GPD is fitted by SciPy's numerical MLE rather than Grimshaw's solver. The same
@@ -28,7 +32,8 @@ class DspotPolicy(ThresholdPolicy):
       makes it pick gamma=0 on heavy-tailed peaks (see `gpd.fit_gpd`); this is the correct fit.
     - The threshold recorded for a step is the one its alarm decision used; `spot.py`
       records the value *after* a refit, so its own trace does not reproduce its alarms.
-    - Alarms feed neither the fit nor the drift window, matching `run(with_alarm=True)`.
+    - Alarms feed neither the fit nor the drift window, matching `run(with_alarm=True)`. So a level
+      shift that stays high leaves the window below the new level and every point alarms.
     """
 
     name = "dspot"
@@ -81,8 +86,8 @@ class DspotPolicy(ThresholdPolicy):
         self._current = threshold
         relative = float(score) - drift
 
-        if relative > self.extreme_quantile:
-            return threshold                           # alarm: excluded from fit and drift
+        if relative > self.extreme_quantile:           # alarm: excluded from the fit
+            return threshold
         if relative > self.init_threshold:
             self._peaks.append(relative - self.init_threshold)
             self._n += 1

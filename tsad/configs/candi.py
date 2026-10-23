@@ -1,4 +1,4 @@
-"""The CANDI paper's SMD reproduction (Kim et al., arXiv 2604.01845, AAAI 2026): Tables 1, 2 and 7
+"""CANDI's setting: the CANDI paper's SMD reproduction (Kim et al., arXiv 2604.01845, AAAI 2026): Tables 1, 2 and 7
 on SMD_1-7, 1-8, 2-1, 2-4 and 3-2, MLP backbone, window 10, stride 1, batch 256, alphas 0.5, 1
 and 5. Never the thesis grid, which uses one setting for every machine.
 
@@ -24,10 +24,6 @@ from tsad.config import (
 WINDOW, STRIDE, BATCH, LATENT = 10, 1, 256, 128
 MACHINES = ("1-7", "1-8", "2-1", "2-4", "3-2")
 ALPHAS = (0.5, 1.0, 5.0)
-# The paper's appendix states gradient clipping at norm 0.5 for the test-time update; the released
-# code declares it and never applies it (`reference/CANDI/config.py:97-98`). The paper wins here.
-GRAD_CLIP = 0.5
-
 # scripts/SMD_<machine>/SMD_<machine>_alpha_<alpha>.sh: (lr, steps, gating_init) per pair.
 _TUNED = {
     ("1-7", 0.5): {"lr": 0.001, "steps": 1, "gating_init": 0.5},
@@ -84,11 +80,11 @@ def _base(machine: str, seed: int, alpha: float) -> ExperimentConfig:
         # the quantile policy reads `1 - target_fpr`.
         threshold=ThresholdConfig(static=["quantile"], dynamic=[], target_fpr=alpha / 100),
         scenarios=["s1"],
-        # `score_protocol="candi"`: one score per window (`reference/CANDI/models/mlp/
+        # `score_protocol="window_mean"`: one score per window (`reference/CANDI/models/mlp/
         # modeling_mlp.py:46`), evaluated at CANDI's own stride=1 rather than expanded to
-        # points — the thesis grid's MLP entry stays on the default M2N2 protocol.
-        models={"mlp": ModelConfig(enabled=True,
-                                    params=MLPParams(latent_dim=LATENT, score_protocol="candi"))},
+        # points — the baseline preset stays on the default per-position protocol.
+        score_protocol="window_mean",
+        models={"mlp": ModelConfig(enabled=True, params=MLPParams(latent_dim=LATENT))},
     )
 
 
@@ -104,7 +100,6 @@ def build(machine: str, alpha: float, seed: int = 0, use_fpm: bool = True,
         cfg,
         tta=TTAConfig(method="candi", enabled=True, lr=tuned["lr"], detrend=False),
         candi=CandiConfig(use_fpm=use_fpm, use_sana=use_sana, batch_size=BATCH, lr=tuned["lr"],
-                          grad_clip=GRAD_CLIP,
                           steps=tuned["steps"], gating_init=tuned["gating_init"],
                           anomaly_ratio=alpha),
         scenarios=["s1", "s2"],
@@ -135,7 +130,7 @@ def build_m2n2(machine: str, alpha: float, lr: float, gamma: float, seed: int = 
         run_group=f"repro_candi/m2n2_alpha{alpha:g}_seed{seed}_lr{lr:g}_gamma{gamma:g}",
         tta=TTAConfig(method="m2n2", enabled=True, protocol="candi", lr=lr, gamma=gamma,
                       detrend=True, batch_size=BATCH),
-        candi=CandiConfig(batch_size=BATCH, grad_clip=GRAD_CLIP, anomaly_ratio=alpha),
+        candi=CandiConfig(batch_size=BATCH, anomaly_ratio=alpha),
         scenarios=["s1", "s2"],
     )
 

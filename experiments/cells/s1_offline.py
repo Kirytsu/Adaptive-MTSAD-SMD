@@ -25,7 +25,7 @@ def run_s1_offline(detectors: List[Detector], scores: dict, train_s: dict,
             train_s=train_s[name],
             update_s=0.0,
             infer_ms=infer_ms[name],
-            tta_contamination=0.0,
+            anomalies_trained_on=0.0,
             update_ratio=0.0,
         ))
     return results

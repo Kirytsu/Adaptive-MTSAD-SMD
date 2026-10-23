@@ -23,14 +23,13 @@ class Evaluator:
         threshold_method: str,
         threshold_type: str = "Unsupervised",
         anomaly_score_dim: np.ndarray = None,
-        train_mu: float = 0.0,
-        train_std: float = 1.0,
         train_s: float = 0.0,
         update_s: float = 0.0,
         infer_ms: float = 0.0,
-        tta_contamination: float = 0.0,
+        anomalies_trained_on: float = 0.0,
         update_ratio: float = 0.0,
         seed: int = 0,
+        target_fpr: float | None = None,
     ) -> dict:
         if np.any(y_true == -1):
             mask = y_true != -1
@@ -43,7 +42,7 @@ class Evaluator:
         cls = classification_metrics(y_true, prediction)
         ranking = ranking_metrics(y_true, anomaly_score)
 
-        debug = debug_metrics(y_true, prediction, anomaly_score, tta_contamination, update_ratio)
+        debug = debug_metrics(y_true, prediction, anomaly_score, anomalies_trained_on, update_ratio)
 
         row = {
             "Scenario": scenario.upper(),
@@ -57,7 +56,6 @@ class Evaluator:
             "Precision_PA": round(cls["Precision_PA"], 4),
             "Recall_PA": round(cls["Recall_PA"], 4),
             "F1_PA": round(cls["F1_PA"], 4),
-            "Event_Recall": round(cls["Event_Recall"], 4),
             "Avg_Delay": _round(cls["Avg_Delay"], 2),
             # Raw confusion counts — what a micro-aggregation pools across machines,
             # rather than averaging each machine's own rate (`tsad/reporting/aggregate.py`).
@@ -66,13 +64,11 @@ class Evaluator:
             "AUROC": _round(ranking["AUROC"], 4),
             **{k: (_round(v, 4) if isinstance(v, (float, int)) else v) for k, v in debug.items()},
             "Threshold_Value": round(float(threshold_value), 6),
-            "Mean_Train": round(float(train_mu), 6),
-            "Std_Train": round(float(train_std), 6),
             # Achieved against declared: the FPR the threshold actually let through on
-            # normal test points, beside the one `cfg.threshold.target_fpr` aimed at.
+            # normal test points, beside the one the row's policy aimed at (`cfg.threshold.target_fpr`, or an explicit qNN's own).
             "Test_Normal_FPR": (round(float(np.mean(prediction[y_true == 0])), 4)
                                 if np.any(y_true == 0) else 0.0),
-            "Target_FPR": self.target_fpr,
+            "Target_FPR": self.target_fpr if target_fpr is None else target_fpr,
             "Train_s": round(train_s, 4),
             "Update_s": round(update_s, 4),
             "Infer_ms": round(infer_ms, 4),

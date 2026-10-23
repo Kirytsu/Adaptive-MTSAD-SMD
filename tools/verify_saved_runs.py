@@ -1,4 +1,4 @@
-"""Recompute every metrics.csv row under `runs/SMD/` from the run's own saved arrays.
+"""Recompute every metrics.csv row under `runs/` from the run's own saved arrays.
 
 Reads each artifact folder's label / prediction / anomaly_score `.npy` and compares the
 recomputed Precision/Recall/F1, point-adjusted and event metrics, AUROC and AUPRC with the
@@ -18,8 +18,10 @@ import pandas as pd
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests"))
 from test_metrics_against_numpy import ap, auroc, events, omni_pa, prf  # noqa: E402
+sys.path.insert(0, str(ROOT))
+from experiments.run_folder import artifact_name  # noqa: E402
 
-RUNS = ROOT / "runs" / "SMD"
+RUNS = ROOT / "runs"
 
 n_rows = mism = 0
 
@@ -27,8 +29,7 @@ for mp in sorted(glob.glob(str(RUNS / "**" / "metrics.csv"), recursive=True)):
     run = pathlib.Path(mp).parent
     df = pd.read_csv(mp)
     for _, r in df.iterrows():
-        scen = r.Scenario.lower(); tta = "_tta" if "tta" in scen else ""
-        d = run / f"{scen}{tta}_{r.Model}_{r.Threshold}".lower().replace(" ", "_")
+        d = run / artifact_name(r.Scenario, r.Threshold)
         if not (d / "label.npy").exists():
             continue
         y = np.load(d / "label.npy").ravel(); p = np.load(d / "prediction.npy").ravel().astype(int)
@@ -36,8 +37,8 @@ for mp in sorted(glob.glob(str(RUNS / "**" / "metrics.csv"), recursive=True)):
         m = y != -1; y, p, s = y[m].astype(int), p[m], s[m]
         pr, rc, f1, tp, fp, fn, tn = prf(y, p); ppr, prc, pf1, *_ = prf(y, omni_pa(y, p)); er, dl = events(y, p)
         want = {"Precision": pr, "Recall": rc, "F1": f1, "TP": tp, "FP": fp, "FN": fn, "TN": tn,
-                "Precision_PA": ppr, "Recall_PA": prc, "F1_PA": pf1, "Event_Recall": er, "Avg_Delay": dl,
-                "AUROC": auroc(y, s), "AUPRC": ap(y, s), "Prediction_Anom_Rate": p.mean(),
+                "Precision_PA": ppr, "Recall_PA": prc, "F1_PA": pf1, "Avg_Delay": dl,
+                "AUROC": auroc(y, s), "AUPRC": ap(y, s), "Flagged_per_Anomaly": p.sum() / y.sum(),
                 "Test_Normal_FPR": p[y == 0].mean()}
         for k, v in want.items():
             if k not in r.index:

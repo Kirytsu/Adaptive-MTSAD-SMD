@@ -31,10 +31,8 @@ class Preprocessor:
         self.pre = pre
         self.scaler = ExperimentScaler(kind=pre.scaler)
         self.feat_scaler = ExperimentScaler(kind=pre.scaler)
-        # USAD's decoder ends in a Sigmoid (`reference/M2N2/models/USAD.py:40,48`) and M2N2's
-        # USAD scripts run `scaler=minmax` whatever the other models use
-        # (`reference/M2N2/scripts/baselines/train/USAD.sh:8-9`), so USAD gets a min-max view
-        # even when the rest of the run is standard-scaled.
+        # A min-max view of the same windows. No detector reads it since 2026-10-13 (USAD moved to the configured scaler);
+        # `scratch/usad_range_check.py` and `scratch/usad_scaling_check.py` still do.
         self.minmax_scaler = ExperimentScaler(kind="minmax")
 
     def _impute(self, data: np.ndarray) -> np.ndarray:

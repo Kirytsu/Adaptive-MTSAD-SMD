@@ -12,7 +12,7 @@ def parse_args() -> argparse.Namespace:
     )
     p.add_argument(
         "--preset",
-        default="baseline",
+        default="thesis",
         help="Name of the preset under tsad/configs/ (without .py).",
     )
     p.add_argument(

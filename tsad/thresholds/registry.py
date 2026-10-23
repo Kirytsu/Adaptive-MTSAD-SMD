@@ -34,14 +34,9 @@ def build_policy(name: str, cfg: ThresholdConfig) -> ThresholdPolicy:
 
     implied = parse_quantile_name(key)
     if implied is not None:
-        expected = implied_quantile(cfg.target_fpr)
-        if abs(implied - expected) > 1e-6:
-            raise ValueError(
-                f"Threshold name {name!r} implies target_fpr={100 - implied:g}%, but "
-                f"cfg.target_fpr={cfg.target_fpr} implies q{expected:g} — rename the "
-                "config entry or change target_fpr, don't let a stale name drift from it."
-            )
-        return QuantilePolicy(cfg)
+        # an explicit "qNN" entry is its own level (one run holds q95 and q99 beside POT, as the
+        # 2026-09-21 archive does); POT, DSPOT and the gate stay at cfg.target_fpr
+        return QuantilePolicy(cfg, target_fpr=round(1.0 - implied / 100, 9))
 
     if key not in POLICIES:
         raise ValueError(f"Unknown threshold policy {name!r}. Known: {sorted(POLICIES)} or q<NN>")

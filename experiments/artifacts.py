@@ -34,10 +34,11 @@ class ArtifactWriter:
         dim_score: np.ndarray | None = None,
         anomaly_score_train: np.ndarray | None = None,
         threshold_trace: np.ndarray | None = None,
+        baseline_score: np.ndarray | None = None,
     ) -> None:
         """Saves numpy arrays + plots in a flattened folder (avoids Windows MAX_PATH).
         `threshold` is the value the cell's result row recorded."""
-        art_dir = self.folder.fresh_artifact_dir(scenario, model_name, threshold_method)
+        art_dir = self.folder.fresh_artifact_dir(scenario, threshold_method)
 
         np.save(art_dir / "anomaly_score.npy", anomaly_score)
         np.save(art_dir / "label.npy", label)
@@ -78,6 +79,7 @@ class ArtifactWriter:
             anomaly_score_train=anomaly_score_train,
             dim_score=dim_score,
             threshold_trace=threshold_trace,
+            baseline_score=baseline_score,
         )
         for name, fig in figures.items():
             fig.savefig(art_dir / f"{name}.png")

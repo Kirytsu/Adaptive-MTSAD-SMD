@@ -226,9 +226,10 @@ class RecurrentAEDetector(Detector):
 
     @torch.no_grad()
     def point_scores(self, x_seq: np.ndarray) -> np.ndarray:
-        """One score per timestep, `A = E.mean(dim=2)` in the reference."""
+        """One score per timestep, the Mahalanobis distance `score` reports before it is averaged per window, so the update gate
+        and the thresholds share one scale. The update loss stays the plain squared error of `_point_errors`."""
         self.model_obj.eval()
-        return self.batched(x_seq, lambda b: self._point_errors(b).cpu().numpy())
+        return self.batched(x_seq, lambda b: self.compute_score(b, self._reconstruct(b)))
 
     @torch.no_grad()
     def score(self, x_seq: np.ndarray) -> ScoreResult:
@@ -244,7 +245,8 @@ class RecurrentAEDetector(Detector):
     # ------------------------------------------------------------------
     # TTA Update — M2N2 protocol
     # Reference: reference/M2N2/Exp/MLP.py  online()  lines 183-217, the only online
-    # loop M2N2 ships. Uses plain MSE (not Mahalanobis) for stable gradient flow.
+    # loop M2N2 ships. The gate reads the Mahalanobis score (`point_scores`); the loss is plain MSE
+    # (not Mahalanobis) for stable gradient flow.
     #   Updates only on windows flagged as "normal" (mask == True).
     # ------------------------------------------------------------------
     def update(self, x_batch: np.ndarray, mask: np.ndarray, optimizer=None) -> None:

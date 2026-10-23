@@ -171,10 +171,12 @@ class USADDetector(Detector):
     # Training (M2N2 adversarial protocol)
     # ------------------------------------------------------------------
     def fit(self, x_train_seq: np.ndarray, x_val: np.ndarray = None):
-        """Adversarial training for every epoch. `x_val` is ignored: no loss on the
-        calibration tail is a usable early-stopping monitor here, because the adversarial
-        game moves all of them (MSE(x, W1), MSE(x, W3) and the deployed score all peak or
-        saturate within a few epochs and never settle), so the last epoch is kept."""
+        """Adversarial training for every epoch, keeping the epoch with the lowest mean training
+        `loss_AE1 + loss_AE2`, as M2N2's trainer does (`reference/M2N2/Exp/USAD.py:47-53`). `x_val` is
+        ignored: no loss on the calibration tail is a usable monitor here, because the adversarial
+        game moves all of them (MSE(x, W1), MSE(x, W3) and the deployed score all peak or saturate
+        within a few epochs and never settle), and the last epoch is an arbitrary point of that game.
+        `epoch_summaries` holds each epoch's value and `best_epoch` the one kept (1-indexed)."""
         N, W, D = x_train_seq.shape
         self._window = W
         self._n_feat = D
@@ -191,6 +193,7 @@ class USADDetector(Detector):
         opt1 = optim.Adam(self.model_obj.parameters(), lr=lr, weight_decay=self.train.weight_decay)
         opt2 = optim.Adam(self.model_obj.parameters(), lr=lr, weight_decay=self.train.weight_decay)
 
+        self.epoch_summaries, self.best_epoch, best_state = [], None, None
         for epoch in range(1, epochs + 1):
             epoch_l1 = epoch_l2 = 0.0
             for (b,) in loader:
@@ -216,10 +219,16 @@ class USADDetector(Detector):
                 opt2.step()
                 epoch_l2 += loss2.item()
 
+            n = len(loader)
+            self.epoch_summaries.append((epoch_l1 + epoch_l2) / n)
+            if self.best_epoch is None or self.epoch_summaries[-1] < min(self.epoch_summaries[:-1]):
+                self.best_epoch = epoch
+                best_state = {k: v.detach().clone() for k, v in self.model_obj.state_dict().items()}
             if epoch == 1 or epoch % max(1, epochs // 5) == 0:
-                n = len(loader)
                 print(f"    [USAD] Epoch {epoch}/{epochs} | L1={epoch_l1/n:.6f}  L2={epoch_l2/n:.6f}")
 
+        self.model_obj.load_state_dict(best_state)
+        print(f"    [USAD] Kept epoch {self.best_epoch} (lowest training summary {self.epoch_summaries[self.best_epoch - 1]:.6f})")
         self.model_obj.eval()
 
     # ------------------------------------------------------------------

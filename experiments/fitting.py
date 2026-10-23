@@ -24,11 +24,14 @@ def build_detectors(cfg: ExperimentConfig, model_names: list, meta: dict) -> lis
             keys.append(key)
     if not keys:
         raise ValueError(f"No supported models requested: {model_names}")
-    return [
+    detectors = [
         build_detector(key, cfg.models[key].params, cfg.train, cfg.tta,
                        meta["n_feat"], meta["window"])
         for key in keys
     ]
+    for detector in detectors:
+        detector.set_score_protocol(cfg.score_protocol)
+    return detectors
 
 
 def fit_detectors(detectors, views: dict) -> dict:

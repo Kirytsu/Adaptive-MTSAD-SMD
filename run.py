@@ -5,9 +5,9 @@ The seed x machine x model loop: `experiments/sweep.py`. Summary printing:
 `tsad/reporting/tables.py`. Presets live in `tsad/configs/*.py`.
 
 Examples:
-    python run.py                                        # uses configs/baseline.py
-    python run.py --preset baseline --scenario s1,s3 --machine 3-4
-    python run.py --preset baseline --models lstm_ae,usad
+    python run.py                                        # uses configs/thesis.py
+    python run.py --preset thesis --scenario s1,s3 --machine 3-4
+    python run.py --preset thesis --models lstm_ae,usad
     python run.py --set train.epochs=1 --set threshold.ndt_pruning=0.05
 """
 from __future__ import annotations

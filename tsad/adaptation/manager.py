@@ -6,6 +6,7 @@ optimizer. No separate drift detector is needed — the previous ADWIN-based res
 was actively regressive (it re-seeded the strategy with TRAINING scores on every
 detection, undoing the very adaptation it was trying to protect).
 """
+import dataclasses
 from dataclasses import dataclass
 
 import numpy as np
@@ -25,6 +26,9 @@ class TTACalibration:
     windows: np.ndarray        # validation windows (CANDI's latent reference sets)
     scores: np.ndarray         # the detector's own validation scores, at its own resolution
     gate_tau: float            # the frozen gate threshold (M2N2's gate in S2)
+    # CANDI curates on its own threshold (the (100 - anomaly_ratio)th percentile of validation scores). When set, `gate_tau`
+    # (window-mean scale) replaces it: S2 with one stream per static threshold.
+    gate_replaces_curation: bool = False
 
 
 class TTAManager:
@@ -45,6 +49,19 @@ class TTAManager:
                 "CANDI has no trend estimate (`reference/CANDI/tta/candi/adapter_candi.py` never "
                 "builds a Detrender); set tta.detrend=False, or the stream would feed one anyway.")
         self._strategies = {}
+
+    @property
+    def detrend_gated(self) -> bool:
+        """Whether the trend takes only the positions the gate passed (`tta.detrend_gated`)."""
+        return bool(self.enabled and self.tta.detrend and self.tta.detrend_gated)
+
+    def gate(self, detector, scores: np.ndarray, external_mask: np.ndarray = None) -> np.ndarray:
+        """The positions of a batch the update would learn from: the external mask when one is given (S4-gate), else
+        the strategy's own gate on `scores`. The same decision `update` makes, asked for before the trend is folded."""
+        if external_mask is not None:
+            return np.asarray(external_mask, dtype=bool)
+        mask, _ = self._get_strategy(detector).select(np.asarray(scores, dtype=np.float32))
+        return np.asarray(mask, dtype=bool)
 
     @property
     def observe_after_score(self) -> bool:
@@ -104,8 +121,7 @@ class TTAManager:
             if self.tta.protocol == "candi":
                 # `reference/CANDI/config.py:90-98`; weight decay is the one CANDI section value.
                 kwargs |= {"momentum": 0.9, "nesterov": True,
-                           "weight_decay": self.candi.weight_decay,
-                           "grad_clip": self.candi.grad_clip}
+                           "weight_decay": self.candi.weight_decay}
             return M2N2Strategy(cal.point_scores, threshold=cal.gate_tau, **kwargs)
         if self.method == "candi":
             # CANDI curates whole windows, so it sees window-mean scores even when the
@@ -114,9 +130,12 @@ class TTAManager:
             val_scores = np.asarray(cal.scores, dtype=np.float64)
             if detector.score_resolution == ScoreResolution.TIMESTEP:
                 val_scores = val_scores.reshape(-1, self.window).mean(axis=1)
+            candi = (dataclasses.replace(self.candi, use_fpm=False)
+                     if detector.model_name in self.candi.fpm_off_for else self.candi)
             return CANDIStrategy(
-                cal.point_scores, cfg=self.candi, detector=detector,
+                cal.point_scores, cfg=candi, detector=detector,
                 val_inputs=cal.windows, val_scores=val_scores,
                 **{**kwargs, "lr": float(self.candi.lr)},
+                **({"threshold": cal.gate_tau} if cal.gate_replaces_curation else {}),
             )
         raise ValueError(f"Unknown TTA method: {self.method}")

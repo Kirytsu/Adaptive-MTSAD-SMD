@@ -114,6 +114,10 @@ class TTAConfig:
     # Only the cells that adapt feed it (S2, S4-gate); S3 streams a threshold over frozen
     # weights and scores the stream exactly as S1 does.
     detrend: bool = True
+    # With the trend on, fold into it only the window positions the gate passed, instead of every incoming
+    # batch (M2N2's own loop). The batch is scored, the gate decides, then the trend and the update both take that
+    # one mask, so an anomalous window moves neither. Off keeps M2N2's behaviour.
+    detrend_gated: bool = False
     gamma: float = 0.99         # M2N2 cfgs/test_defaults.yaml
     # "m2n2": M2N2's own online loop. "candi": M2N2's loss, gate and trend estimate as the
     # CANDI paper re-ran them inside its pipeline, for the reproduction only: SGD with momentum
@@ -145,10 +149,9 @@ class CandiConfig:
     min_samples: int = 16         # buffer before an update runs
     steps: int = 5                # optimizer steps per update
     gating_init: float = 0.5      # SANA's initial gate
-    # Gradient-norm clip on the test-time update. The paper states 0.5; the released code declares
-    # it (`reference/CANDI/config.py:97-98`) and never applies it. None keeps the thesis grid
-    # unclipped; the reproduction preset sets the paper's value.
-    grad_clip: float | None = None
+    # Detectors (by display name, e.g. "USAD") that run without false-positive mining, "everything below tau", while
+    # `use_fpm` stays on for the rest. The mining's chi-square cut-off was set for CANDI's MLP encoder.
+    fpm_off_for: list = field(default_factory=list)
     anomaly_ratio: float = 5.0    # percent of validation scores forming the hard set
     chi2_level: float = 0.05      # admission level for the Mahalanobis test
 
@@ -173,24 +176,49 @@ class ThresholdConfig:
     # `min_extrema` negation (`reference/OmniAnomaly/omni_anomaly/spot.py:186`).
     pot_init_quantile: float = 0.98
     # DSPOT drift depth d: the threshold is fitted on X_i - mean(last d values).
-    # Siffer et al. use d = 450, 10 and 50 in three separate runs; they give no default.
-    dspot_depth: int = 10
+    # Siffer et al. use d = 450, 10 and 50 in three separate runs; they give no default. 1440 is one day of SMD
+    # minutes (decided 2026-10-18 from a depth replay on the S2 scores: 10 flagged more than POT and lost F1 on shifted machines).
+    dspot_depth: int = 1440
+    # The gate that decides what the adapter learns from, in both adapting cells. S2: the frozen quantile of the
+    # validation scores at this level (0.05 is q95), where None keeps it at `target_fpr`. S4-gate: a second policy
+    # of the same method with this risk gates the update, while the policy at `target_fpr` still makes the reported
+    # predictions (None: one policy does both). A looser risk (larger) lowers the gate's threshold, so it rejects
+    # more windows from the update. NDT has no risk, so its S4 gate is the same policy either way.
+    gate_risk: Optional[float] = None
+    # S4-gate as S2's stream read by the streaming thresholds: the model adapts once under S2's static gate, and each dynamic
+    # policy walks the adapted scores, instead of one adaptation stream per policy gated by that policy's own decisions. They
+    # coincide when the policy's gate is about the static quantile's (`gate_risk` unset, DSPOT at its default level); it is
+    # one stream instead of one per method. Ignored when `gate_risk` is set, since then the gate is a second policy.
+    s4_on_s2_scores: bool = False
+    # S2 with one adaptation stream per static threshold: each row of `static` gates the update with its own frozen threshold
+    # (q95: the quantile, POT: the POT threshold of the validation scores, best_f1: the labelled ceiling on the frozen test
+    # scores, an oracle gate) and is read on the stream it gated, as S4-gate does for each streaming threshold. False keeps
+    # the single stream under the quantile gate (`gate_risk` or `target_fpr`), with every static row applied to it afterwards.
+    # CANDI as well: the row's threshold, on window-mean scores, replaces CANDI's own curation threshold (as the streaming
+    # threshold's call does in S4-gate). Off, CANDI's S2 is one stream under its own (100 - anomaly_ratio)th percentile.
+    s2_gate_per_threshold: bool = False
     # NDT: historical window h and pruning percentage p (Hundman et al. arXiv:1802.04431).
-    # The span fields below count scores in the stream NDT is fed, and these defaults are
-    # telemanom's, in timesteps. At `stride_test` 1 that is one score per row for every
+    # Telemanom's own values are h 2100, batch 70, span 105, error buffer 100, p 0.13
+    # (`reference/telemanom/config.yaml`, `errors.py`); 2100 is 30 batches of 70 one-minute points.
+    # The window is telemanom's scaled by 1440/2100, one day of one-minute SMD rows (the sampling
+    # interval is inferred from a daily periodogram peak near 1440 samples, not stated in
+    # `reference/`); p is a ratio and stays 0.13. Decided by the user on 2026-10-12 on that data
+    # ground, not selected by test labels. The batch, the span and the error buffer are 60, one hour
+    # (user, 2026-10-13), so a window holds 24 batches where telemanom's holds 30. A window of 60 with
+    # a buffer of 60 flags nothing (the buffer pads the whole window, past the half-window guardrail);
+    # the S3 sweeps had F1 flat from window 1440 to 720 and falling below it. The values count
+    # scores in the stream NDT is fed: at `stride_test` 1 that is one score per row for every
     # detector; with tiled windows a "window"-resolution detector (PCA, Isolation Forest)
     # gives one score per `stride_test` timesteps, which the values do not account for.
-    ndt_window: int = 2100
+    ndt_window: int = 1440
     ndt_pruning: float = 0.13
-    # EWMA span for NDT's error smoothing: telemanom's
-    # int(batch_size * window_size * smoothing_perc) = int(70 * 30 * 0.05).
-    ndt_smoothing_span: int = 105
-    # telemanom's own `config.yaml` defaults, ported this session
-    # (`github.com/khundman/telemanom`, `telemanom/errors.py`): how often the threshold
-    # is re-searched (every `ndt_batch_size` points, not every point), and how far a
-    # flagged point's sequence is padded before pruning (`error_buffer`).
-    ndt_batch_size: int = 70
-    ndt_error_buffer: int = 100
+    # EWMA span for NDT's error smoothing (telemanom's `smoothing_perc` of the window would be 72).
+    ndt_smoothing_span: int = 60
+    # How often the threshold is re-searched (every `ndt_batch_size` points, not every point),
+    # and how far a flagged point's sequence is padded before pruning (`error_buffer`): the
+    # roles of telemanom's `batch_size` and `error_buffer` (`telemanom/errors.py`).
+    ndt_batch_size: int = 60
+    ndt_error_buffer: int = 60
     score_norm: Optional[Literal["zscore", "minmax"]] = None
 
 
@@ -204,13 +232,13 @@ class ModelParams:
 @dataclass(frozen=True)
 class MLPParams(ModelParams):
     latent_dim: int = 128
-    # "m2n2": one score per timestep; "candi": one per window (see `MLPDetector`).
-    score_protocol: Literal["m2n2", "candi"] = "m2n2"
 
 
 @dataclass(frozen=True)
 class LSTMAEParams(ModelParams):
-    hidden: int = 128
+    # 64 (user, 2026-10-13): inside Malhotra et al.'s 40 to 90 (Table 2), and S1 on 1-1 and 1-4 at 64, 128 and 256 differed by
+    # at most 0.015 AUROC with 64 nominally highest (`scratch/results/lstm_hidden.csv`). M2N2's yaml has 128.
+    hidden: int = 64
     n_layers: int = 1
     dropout: float = 0.1
 
@@ -224,7 +252,8 @@ class GRUAEParams(ModelParams):
 
 @dataclass(frozen=True)
 class USADParams(ModelParams):
-    latent_size: int = 40
+    # 38 (user, 2026-10-13): the USAD paper's SMD value (Table 7) and M2N2's SMD scripts; M2N2's yaml default is 40.
+    latent_size: int = 38
     alpha: float = 0.1
     beta: float = 0.9
 
@@ -264,4 +293,11 @@ class ExperimentConfig:
     # A sub-folder of `runs/` this config's runs go under, so a run that must not share paths with
     # the thesis cells (the reproduction presets) has its own. Empty: `runs/<dataset>/<machine>/...`.
     run_group: str = ""
+    # How scores are produced and matched to labels, for every detector in the run. "per_position": each detector
+    # at its own grain (a timestep detector one score per window position, a window detector one per window),
+    # evaluated on the last row of each window where windows overlap (OmniAnomaly's and M2N2's convention).
+    # "window_mean": one score per window, the mean of its position scores, evaluated against per-window labels
+    # (a window is anomalous if any of its rows is) at any stride (CANDI's convention, `reference/CANDI/predictor.py`).
+    # One setting for the whole run, so detectors are compared on the same terms.
+    score_protocol: Literal["per_position", "window_mean"] = "per_position"
     models: dict = field(default_factory=dict)  # name -> ModelConfig

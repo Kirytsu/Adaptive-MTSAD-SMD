@@ -1,14 +1,14 @@
 def print_results_table(df):
     """Prints a formatted table of experiment results — one row per (machine, seed,
-    scenario, model, threshold). Contamination/update ratio/separation are the
+    scenario, model, threshold). Anomalies trained on/update ratio/flags per anomaly/separation are the
     diagnostics that explain a row without being part of the claim
     (`tsad/evaluation/metrics.py`'s `debug_metrics`), not just something in the CSV."""
     if df.empty:
         print("No results to display.")
         return
     cols = ["Scenario", "Model", "Threshold_Type", "Threshold", "Seed", "F1", "F1_PA",
-            "Event_Recall", "Avg_Delay", "AUPRC", "AUROC", "TTA_Contamination",
-            "Update_Ratio", "Sep_Gap", "Dataset", "Machine"]
+            "Avg_Delay", "AUPRC", "AUROC", "Anomalies_Trained_On",
+            "Update_Ratio", "Flagged_per_Anomaly", "Sep_Gap", "Dataset", "Machine"]
     present = [c for c in cols if c in df.columns]
     display_df = df[present] if present else df
     try:

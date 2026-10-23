@@ -57,9 +57,8 @@ DETECTORS = {
     "mlp": ("MLP", _mlp, "seq", (), MLPParams),
     "ae_lstm": ("LSTM-AE", _ae_lstm, "seq", ("lstm_ae",), LSTMAEParams),
     "ae_gru": ("GRU-AE", _ae_gru, "seq", (), GRUAEParams),
-    # USAD's decoder ends in a Sigmoid (`reference/M2N2/models/USAD.py:40,48`) and M2N2's USAD
-    # scripts run `scaler=minmax` (`reference/M2N2/scripts/baselines/train/USAD.sh:8-9`).
-    "usad": ("USAD", _usad, "seq_minmax", (), USADParams),
+    # USAD reads the configured scaler like the rest of the thesis grid.
+    "usad": ("USAD", _usad, "seq", (), USADParams),
     # This project's own nine-statistic summary (`tsad/data/features.py`) — neither
     # reference engineers features. Kept only as a labelled ablation, never the default
     # view for either detector's real registry key: TSB-AD's IForest and PCA take flattened

@@ -1,12 +1,12 @@
 """
-Baseline preset — the thesis grid: the config defaults plus the scenarios and models below.
+M2N2's setting: the config defaults, which run M2N2's own online loop (`tta.protocol="m2n2"`, a stream batch of one, plain
+SGD) and score each position, with the scenarios and models below.
 
-Each value and its source is in `tsad/config.py`; the reproduction presets under
-`experiments/repro/` copy each paper's own settings and never feed this grid.
+Each value and its source is in `tsad/config.py`. The other presets are `candi` (the CANDI paper's SMD setting) and `thesis`.
 
 Use:
-    python run.py --preset baseline
-    python run.py --preset baseline --scenario s1,s3 --machine 3-4
+    python run.py --preset m2n2
+    python run.py --preset m2n2 --scenario s1,s3 --machine 3-4
 """
 from tsad.config import (
     ExperimentConfig, GRUAEParams, IsolationForestParams, LSTMAEParams, MLPParams, ModelConfig,
