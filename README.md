@@ -70,7 +70,7 @@ plus an oracle ceiling that is never compared as a peer.
 | | Non-parametric | Extreme-value |
 |---|---|---|
 | **Static** | quantile of validation scores (q95 in the thesis) | POT |
-| **Streaming** | NDT | DSPOT |
+| **Streaming** | NDT (not in the thesis run) | DSPOT, `dspot_recal` |
 | **Ceiling** | best-F1 oracle: the threshold with the best raw F1 on the test scores (CANDI's `best_f1`; uses test labels) | |
 
 - **Quantile** — the `1 − target_fpr` quantile of the validation scores by default (q99); the thesis lists `q95` explicitly,
@@ -92,6 +92,14 @@ plus an oracle ceiling that is never compared as a peer.
   calibrated on the validation split only (the initial threshold is never refreshed on the stream).
   In S4-gate the same DSPOT, at risk 0.01, decides what the adapter learns from and makes the
   reported predictions (`gate_risk` unset).
+- **`dspot_recal`** — this project's own addition, not Siffer's, in the `thesis` run beside plain DSPOT (it replaced NDT
+  on 2026-10-30). Plain DSPOT decides every alarm; a memory of hourly score statistics decides when and on what it is
+  recalibrated: a stretch still alarming after a day is refitted to only if every hour sits above the level before it
+  and its hourly spread is below the day before it (otherwise it is a suspected anomaly and never adapted to); a quiet
+  day refits only if the threshold sits above the day's highest score by more than the day's own tail, pruning the
+  fewest largest peaks; once the data recovers from a suspected stretch, the newest day is fitted a day later; a
+  recalibration is undone if the data drops back below the level before its stretch. No parameters beyond DSPOT's own
+  and `dspot_recal_hour = 60` (`tsad/thresholds/dspot.py`, `DspotRecalPolicy`).
 - **NDT** — Hundman et al., arXiv:1802.04431. EWMA-smoothed errors over `h = 1440` (telemanom's
   2100 scaled to one day of one-minute SMD rows, with batch 60 (one hour), smoothing span 60 and error buffer 60);
   `ε = μ(e_s) + z·σ(e_s)` with `z ∈ {2.5 … 10.0}` (telemanom's code searches 2.5 … 11.5 and falls back to 12; ours follows the code) chosen by
