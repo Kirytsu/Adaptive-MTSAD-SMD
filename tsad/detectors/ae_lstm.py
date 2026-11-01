@@ -16,20 +16,16 @@ encoder-decoder); this project's own design, reusing the LSTM sibling's conventi
 carries no separate cell state (`hidden` is a plain tensor, not an `(h, c)` pair) — the only
 place that matters is `representations()`, which branches on it.
 
-Scoring (Malhotra et al. 2016, Sec 2.2 — paper over M2N2's own port):
-  1. Reconstruction error is the ABSOLUTE difference, e(i) = |x(i) - x'(i)|. M2N2's own
-     `Exp/LSTMEncDec.py:161` squares it instead (`F.mse_loss(..., reduction='none')`) — a
-     divergence from its own cited method this project doesn't follow.
-  2. After training, compute mu and Sigma of per-point |error| on the held-out validation
-     split (Malhotra's v_N1; M2N2 uses the training set — also not followed, same reason).
-  3. At inference, anomaly score = Mahalanobis distance: (e-μ)ᵀ Σ⁻¹ (e-μ), the full quadratic
-     form (M2N2's `Exp/LSTMEncDec.py:141` keeps only Σ⁻¹'s diagonal — also not followed)
-  4. This accounts for correlated multi-variate reconstruction errors.
+Scoring: the squared reconstruction error averaged over features, one value per timestep —
+the same quantity as the MLP's score and as the update loss, so the gate, the thresholds and
+the adaptation all read one scale. M2N2's own `Exp/LSTMEncDec.py:161` also squares the error
+(`F.mse_loss(..., reduction='none')`). Malhotra et al. 2016 (Sec 2.2) score the Mahalanobis
+distance of the absolute error instead; this project followed that until 2026-10-26 and
+dropped it for the single scale (user decision).
 
 TTA Update (M2N2's online loop, `reference/M2N2/Exp/MLP.py:183-217`, applied here;
 M2N2 has no online loop for its LSTM encoder-decoder):
   - Minimise point-level MSE only on timesteps classified as "normal" (mask=True).
-  - Uses plain MSE (not Mahalanobis) for stable gradient flow during online updates.
 
 Reference:
   reference/M2N2/Exp/LSTMEncDec.py  (calculate_anomaly_scores; its _process_batch is
@@ -114,92 +110,34 @@ class RecurrentAEDetector(Detector):
         self.is_adaptive = True
         self._log_tag = log_tag
 
-        # Mahalanobis statistics (fitted after training)
-        self.error_mu: np.ndarray | None = None   # (C,)
-        self.error_ic: np.ndarray | None = None   # (C, C)
-
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
     def _point_errors(self, x: torch.Tensor) -> torch.Tensor:
-        """Plain squared error, `A = E.mean(dim=2)` (B, L) — the M2N2 TTA convention, not
-        the Mahalanobis distance `compute_score` uses for the reported score."""
+        """Plain squared error, `A = E.mean(dim=2)` (B, L): the score and the update loss."""
         return ((x - self._reconstruct(x)) ** 2).mean(dim=2)
-
-    def _recon_error_tensor(self, x: torch.Tensor, recon: torch.Tensor) -> torch.Tensor:
-        """Element-wise absolute error (B, L, C).
-
-        Malhotra et al. 2016, Sec 2.2: `e(i) = |x(i) - x'(i)|`. M2N2's own re-implementation
-        squares it instead (`Exp/LSTMEncDec.py:161`) — a divergence from its own cited
-        method this project doesn't follow (paper over code)."""
-        return (x - recon).abs()
-
-    def _mahalanobis_scores(self, err_np: np.ndarray) -> np.ndarray:
-        """
-        Compute Mahalanobis distance scores.
-        err_np: (N, C) point-level errors (already reshaped)
-        Returns: (N,) scores
-        """
-        r = err_np - self.error_mu                              # (N, C)
-        # Full quadratic form, with Sigma^-1's cross-feature terms. M2N2's own
-        # `Exp/LSTMEncDec.py:141` writes "TC,CC,TC->T", which keeps only the diagonal; Malhotra's
-        # definition (paper over code) is r' Sigma^-1 r.
-        return np.einsum("NC,CD,ND->N", r, self.error_ic, r)   # (N,)
 
     # ------------------------------------------------------------------
     # Scoring API
     # ------------------------------------------------------------------
     def compute_score(self, x: torch.Tensor, recon: torch.Tensor) -> np.ndarray:
-        """Per-timestep Mahalanobis distance, shape (B, L).
+        """Per-timestep squared error averaged over features, shape (B, L).
 
         M2N2 reports one score per timestep (`reference/M2N2/Exp/LSTMEncDec.py:138-140`,
         `anomaly_scores` indexed by T = B*L), so this returns the same quantity rather
         than a window mean of it.
         """
-        err = self._recon_error_tensor(x, recon).detach().cpu().numpy()   # (B, L, C)
-        B, L, C = err.shape
-
-        if self.error_mu is None or self.error_ic is None:
-            raise RuntimeError(
-                f"{self.model_name} scores by Mahalanobis distance and has no statistics "
-                "yet; calibrate() it on the validation split first."
-            )
-        flat = err.reshape(B * L, C)
-        return self._mahalanobis_scores(flat).reshape(B, L)   # (B, L)
+        return ((x - recon) ** 2).mean(dim=2).detach().cpu().numpy()
 
     def compute_dim_score(self, x: torch.Tensor, recon: torch.Tensor) -> np.ndarray:
-        """Per-feature score (B, C): mean absolute error across time."""
-        return self._recon_error_tensor(x, recon).mean(dim=1).detach().cpu().numpy()
+        """Per-feature score (B, C): mean squared error across time."""
+        return ((x - recon) ** 2).mean(dim=1).detach().cpu().numpy()
 
     # ------------------------------------------------------------------
     # Training
     # ------------------------------------------------------------------
     def fit(self, x_train_seq: np.ndarray, x_val: np.ndarray = None):
         self.fit_reconstruction(x_train_seq, self._log_tag, optimizer_cls=optim.Adam, x_val=x_val)
-
-    # ------------------------------------------------------------------
-    # Calibration
-    # ------------------------------------------------------------------
-    @torch.no_grad()
-    def calibrate(self, x_val: np.ndarray) -> None:
-        """Fit the Mahalanobis statistics on held-out data.
-
-        M2N2 fits them on the training set (`reference/M2N2/Exp/LSTMEncDec.py:126-130`),
-        where the errors are the ones the optimizer already minimised — Malhotra fits them
-        on a held-out normal split (v_N1, 2016 Section 3), which is what this does.
-        """
-        self.model_obj.eval()
-        errors_np = self.batched(
-            x_val, lambda b: self._recon_error_tensor(b, self._reconstruct(b)).cpu().numpy())
-        N, L, C = errors_np.shape
-        flat = errors_np.reshape(N * L, C)
-
-        self.error_mu = flat.mean(axis=0)                      # (C,)
-        cov = np.cov(flat.T)                                   # (C, C)
-        self.error_ic = (np.array([[1.0 / (cov.item() + 1e-10)]]) if C == 1
-                         else np.linalg.pinv(cov))
-        print(f"    [{self._log_tag}] Mahalanobis stats from {N * L} validation points "
-              f"| mu norm={np.linalg.norm(self.error_mu):.4f}")
 
     # ------------------------------------------------------------------
     # Inference
@@ -226,8 +164,8 @@ class RecurrentAEDetector(Detector):
 
     @torch.no_grad()
     def point_scores(self, x_seq: np.ndarray) -> np.ndarray:
-        """One score per timestep, the Mahalanobis distance `score` reports before it is averaged per window, so the update gate
-        and the thresholds share one scale. The update loss stays the plain squared error of `_point_errors`."""
+        """One score per timestep, the squared error `score` reports before it is averaged per window, so the update gate
+        and the thresholds share one scale."""
         self.model_obj.eval()
         return self.batched(x_seq, lambda b: self.compute_score(b, self._reconstruct(b)))
 
@@ -245,8 +183,7 @@ class RecurrentAEDetector(Detector):
     # ------------------------------------------------------------------
     # TTA Update — M2N2 protocol
     # Reference: reference/M2N2/Exp/MLP.py  online()  lines 183-217, the only online
-    # loop M2N2 ships. The gate reads the Mahalanobis score (`point_scores`); the loss is plain MSE
-    # (not Mahalanobis) for stable gradient flow.
+    # loop M2N2 ships. The gate (`point_scores`) and the loss are the same squared error.
     #   Updates only on windows flagged as "normal" (mask == True).
     # ------------------------------------------------------------------
     def update(self, x_batch: np.ndarray, mask: np.ndarray, optimizer=None) -> None:
