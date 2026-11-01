@@ -30,7 +30,7 @@ from scipy.stats import chi2
 
 from tsad.config import CandiConfig
 
-from .base import TTAStrategy, TTAUpdateResult
+from .base import TTAStrategy, TTAUpdateResult, clipped_sgd
 from .sana import SANA
 
 
@@ -120,6 +120,7 @@ class CANDIStrategy(TTAStrategy):
         self.references = ReferenceSets.build(val_scores, val_representations, cfg.anomaly_ratio)
         self._detector = detector
         self._last_masks = (np.zeros(0, bool), np.zeros(0, bool))
+        self._clip_factor = 1.0
         self._buffers: dict[str, list[np.ndarray]] = {"hard": [], "moderate": []}
         self.admitted = {"hard": 0, "moderate": 0}
 
@@ -146,7 +147,8 @@ class CANDIStrategy(TTAStrategy):
         if self.cfg.use_hard:
             hard = self.references.admits(representations, "hard", self.level) & high
         if self.cfg.use_moderate:
-            moderate = self.references.admits(representations, "moderate", self.level) & low
+            near = self.references.admits(representations, "moderate", self.level)
+            moderate = near | low if self.cfg.moderate_rule == "or" else near & low
         return hard, moderate
 
     def select(self, scores: np.ndarray):
@@ -158,10 +160,11 @@ class CANDIStrategy(TTAStrategy):
         return sum(len(chunk) for chunk in self._buffers[which])
 
     # -- the loop -------------------------------------------------------
-    def update(self, detector, x_batch, scores, external_mask=None) -> TTAUpdateResult:
+    def update(self, detector, x_batch, scores, external_mask=None, clip_factor=1.0) -> TTAUpdateResult:
         import time
 
         self._detector = detector
+        self._clip_factor = clip_factor
         scores = np.asarray(scores, dtype=np.float32)
         window_scores = scores.mean(axis=1) if scores.ndim == 2 else scores
 
@@ -182,7 +185,7 @@ class CANDIStrategy(TTAStrategy):
                 self.admitted[which] += int(selection.sum())
             if self.buffered(which) >= self.min_samples:
                 t0 = time.perf_counter()
-                self._run_steps(detector, np.concatenate(self._buffers[which], axis=0))
+                self._run_steps(detector, np.concatenate(self._buffers[which], axis=0), which)
                 elapsed += time.perf_counter() - t0
                 self._buffers[which] = []
 
@@ -196,13 +199,15 @@ class CANDIStrategy(TTAStrategy):
         return (f"curated {self.admitted['hard']} hard + {self.admitted['moderate']} "
                 f"moderate windows (tau={self.threshold:.6f})")
 
-    def _run_steps(self, detector, batch: np.ndarray) -> None:
+    def _run_steps(self, detector, batch: np.ndarray, which: str = "moderate") -> None:
         """`cudnn.flags(enabled=False)` works around the same CUDA LSTM/GRU-in-eval-mode
         restriction `Detector.masked_tta_update` disables it for: the backbone is frozen
         (`eval()`) while SANA learns, and cudnn refuses to backward through an RNN held in
         eval mode. It is switched off only for a backbone that holds a recurrent layer; the
         gradient is the same either way, and SANA's Conv1d runs faster with cudnn."""
         optimizer = self.optimizer_for(detector)
+        # `grad_clip`, scaled by the gating level when `tta.clip_scale == "level"` (factor 1 otherwise)
+        optimizer.clip_norm = self.cfg.grad_clip * self._clip_factor if self.cfg.grad_clip is not None else None
         recurrent = any(isinstance(m, torch.nn.RNNBase) for m in detector.model_obj.modules())
         with torch.backends.cudnn.flags(enabled=not recurrent):
             for _ in range(self.steps):
@@ -215,9 +220,9 @@ class CANDIStrategy(TTAStrategy):
 
         `reference/CANDI/config.py`: momentum 0.9, Nesterov, weight decay 1e-4 — all applied
         below (`cfg.weight_decay`, `models/optimizer.py:9-16`). The config also declares
-        `GRADIENT_CLIP=True, GRADIENT_CLIP_NORM=0.5`, and the CANDI paper states the clip, but CANDI's
-        own adapter (`tta/candi/adapter_candi.py`) never calls `clip_grad_norm_`, so none is applied
-        here either. `lr` here (`self.lr`, from `cfg.candi.lr`) is this
+        `GRADIENT_CLIP=True, GRADIENT_CLIP_NORM=0.5`, and the CANDI paper states the clip; CANDI's
+        own adapter (`tta/candi/adapter_candi.py`) never calls `clip_grad_norm_`. The paper wins:
+        `cfg.grad_clip` applies it (`clipped_sgd`). `lr` here (`self.lr`, from `cfg.candi.lr`) is this
         project's own value, not `config.py`'s `BASE_LR=1e-4` default — CANDI's own SMD
         scripts never run at that default either, every one overrides it per machine/alpha
         (`scripts/SMD_*/*.sh`, values 0.001-0.1). With SANA attached, "whatever is still
@@ -226,8 +231,8 @@ class CANDIStrategy(TTAStrategy):
         name = detector.model_name
         if name not in self._optimizers:
             params = [p for p in detector.trainable_parameters() if p.requires_grad]
-            self._optimizers[name] = torch.optim.SGD(
-                params, lr=self.lr, momentum=0.9, nesterov=True,
+            self._optimizers[name] = clipped_sgd(
+                params, self.cfg.grad_clip, lr=self.lr, momentum=0.9, nesterov=True,
                 weight_decay=self.cfg.weight_decay,
             )
         return self._optimizers[name]
