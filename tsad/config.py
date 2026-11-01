@@ -126,6 +126,13 @@ class TTAConfig:
     # (`threshold.py:32`, `tta/m2n2/adapter_m2n2.py:26-27`); and a batch scored before its
     # statistics enter the trend estimate (`predictor.py:78-84`).
     protocol: Literal["m2n2", "candi"] = "m2n2"
+    # "level": in S4-gate the gradient-norm limit `candi.grad_clip` is multiplied by (the gating DSPOT policy's normal
+    # level now) / (its level right after calibration), the level being the median of its drift window, for every update, M2N2 and CANDI alike: the gradient grows with the
+    # scores (about 6 x the loss), so the limit follows the level the threshold accepted (the user, 2026-10-30). Only
+    # drift inside the window counts: a recalibration's jump in level does not move the limit (`drift_level`; 2-8,
+    # 2026-10-31: a shift's x80 jump loosened the limit just as M2N2 met the new level).
+    # "none": the limit as configured.
+    clip_scale: Literal["none", "level"] = "none"
 
 
 @dataclass(frozen=True)
@@ -139,6 +146,10 @@ class CandiConfig:
     use_sana: bool = True         # side-networks; off = adapt the detector itself
     use_hard: bool = True
     use_moderate: bool = True
+    # How a moderate (normal) sample is admitted: "and", CANDI's own (`adapter_candi.py:216`), needs the score side to say
+    # normal and the latent to sit near the validation's moderate set; "or" admits either. The thesis uses "or" (the user,
+    # 2026-10-30: the validation is often not relevant to the test period; on 1-6 "and" admitted 11% and adapted nothing).
+    moderate_rule: Literal["and", "or"] = "and"
     # CANDI's stream batch (`reference/CANDI/config.py:70`, `_C.TEST.BATCH_SIZE`), where
     # M2N2's is `TTAConfig.batch_size`.
     batch_size: int = 256
@@ -148,6 +159,10 @@ class CandiConfig:
     weight_decay: float = 1e-4    # `reference/CANDI/config.py:91-96`; shipped `results/SMD_*/MLP/*/config.txt` agree
     min_samples: int = 16         # buffer before an update runs
     steps: int = 5                # optimizer steps per update
+    # Gradient-norm clip on the test-time update, for CANDI and for M2N2 run on CANDI's protocol. The paper states
+    # 0.5; the released code declares it (`reference/CANDI/config.py:97-98`) and never applies it. Without it CANDI's
+    # weights go non-finite on 2-8 (S4-gate, AUPRC 0.971 to 0.521; the user, 2026-10-28: "need clip").
+    grad_clip: float | None = 0.5
     gating_init: float = 0.5      # SANA's initial gate
     # Detectors (by display name, e.g. "USAD") that run without false-positive mining, "everything below tau", while
     # `use_fpm` stays on for the rest. The mining's chi-square cut-off was set for CANDI's MLP encoder.
@@ -179,12 +194,30 @@ class ThresholdConfig:
     # Siffer et al. use d = 450, 10 and 50 in three separate runs; they give no default. 1440 is one day of SMD
     # minutes (decided 2026-10-18 from a depth replay on the S2 scores: 10 flagged more than POT and lost F1 on shifted machines).
     dspot_depth: int = 1440
+    # `dspot_recal`: DSPOT that relearns its level (`tsad/thresholds/dspot.py`, `DspotRecalPolicy`). An alarm opens a
+    # suspect segment, closed after `dspot_recal_hour` steps without one. Recalibrates when a segment has been open
+    # `dspot_depth` steps with every full hour's median above its reference and a relative spread, (Q3 - Q1) / median per hour,
+    # below the validation's (shift; a segment refused on spread is promoted anyway a day later), or after `dspot_depth` steps with
+    # no alarm (too high); hours with an alarm and a median above Tukey's fence are left out of the refit. The refit
+    # then reads the trend of the remaining hourly medians (Mann-Kendall, alpha 0.05). A trend drops DSPOT's peaks and
+    # fits the newest level. Flat keeps them and prunes the fewest largest until the threshold is <= the day's max (one-day
+    # refit if 10 peaks are not enough); a too-high check whose threshold is already <= the day's max does nothing.
+    # Plain `dspot` ignores this. Declared.
+    dspot_recal_hour: int = 60
+    # `peak_fence` (`tsad/thresholds/fence.py`): days of hourly peaks in the fence's memory, one week of an SMD machine's cycle.
+    peak_fence_days: int = 7
+    # Tukey 1977: the far-out fence (3 x IQR) alarms, the inner fence (1.5 x IQR) gates the update when `gate_risk` is set.
+    peak_fence_k: float = 3.0
+    peak_fence_gate_k: float = 1.5
     # The gate that decides what the adapter learns from, in both adapting cells. S2: the frozen quantile of the
     # validation scores at this level (0.05 is q95), where None keeps it at `target_fpr`. S4-gate: a second policy
     # of the same method with this risk gates the update, while the policy at `target_fpr` still makes the reported
     # predictions (None: one policy does both). A looser risk (larger) lowers the gate's threshold, so it rejects
     # more windows from the update. NDT has no risk, so its S4 gate is the same policy either way.
     gate_risk: Optional[float] = None
+    # S4-gate: a policy of another method decides what the model learns, while `dynamic`'s policy makes the reported predictions
+    # (`peak_fence` reports, `dspot_recal` gates). None: `gate_risk` applies.
+    gate_method: Optional[str] = None
     # S4-gate as S2's stream read by the streaming thresholds: the model adapts once under S2's static gate, and each dynamic
     # policy walks the adapted scores, instead of one adaptation stream per policy gated by that policy's own decisions. They
     # coincide when the policy's gate is about the static quantile's (`gate_risk` unset, DSPOT at its default level); it is

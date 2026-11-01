@@ -268,10 +268,13 @@ class ExperimentPipeline:
                 # from the fitted model (`reference/M2N2/Exp/MLP.py:174` reloads per online run).
                 self._fresh_start(adaptive)
                 gate_policies = None
-                if self.cfg.threshold.gate_risk is not None:
+                if self.cfg.threshold.gate_method is not None:
+                    gate_policies = streaming_policies(self.cfg.threshold.gate_method, adaptive, self.scores, self.cfg.threshold)
+                elif self.cfg.threshold.gate_risk is not None:
                     gate_policies = streaming_policies(
                         dynamic_method, adaptive, self.scores,
-                        dataclasses.replace(self.cfg.threshold, target_fpr=self.cfg.threshold.gate_risk))
+                        dataclasses.replace(self.cfg.threshold, target_fpr=self.cfg.threshold.gate_risk,
+                                            peak_fence_k=self.cfg.threshold.peak_fence_gate_k))
                 results.extend(run_streaming(
                     adaptive, views, self.scores, self.train_s, self.alignments,
                     batch_size=self.stream_batch,
