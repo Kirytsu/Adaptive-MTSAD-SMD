@@ -109,14 +109,7 @@ def plot_score_timeline(score_train, score_test, label_test, threshold, meta=Non
         ax.axvline(n_train, color='green', linestyle='-', linewidth=2, alpha=0.5,
                    label='End of train / start of test', zorder=3)
 
-    # 5. Decision markers (test region only; deterministic stride downsample, no RNG, so two
-    # identical runs place the same markers). Points above the axis are drawn on its edge.
-    def downsample(idx, max_points=1200):   # legibility limit for the markers; a plotting choice, not a result
-        if len(idx) > max_points:
-            step = max(1, len(idx) // max_points)
-            return idx[::step][:max_points]
-        return idx
-
+    # 5. Decision markers (test region only), every one of them. Points above the axis are drawn on its edge.
     if prediction is not None:
         prediction = np.asarray(prediction)
         masks = confusion_masks(label_test, prediction)
@@ -125,7 +118,7 @@ def plot_score_timeline(score_train, score_test, label_test, threshold, meta=Non
             (masks["FP"], '#FF8F00', 18, 'FP: flagged, was normal'),
             (masks["FN"], '#D32F2F', 24, 'FN: missed anomaly'),
         ):
-            idx = downsample(np.where(mask)[0])
+            idx = np.where(mask)[0]
             if len(idx) > 0:
                 ax.scatter(n_train + idx, np.minimum(score_test[idx], top), color=color,
                            s=size, alpha=0.95, label=name, zorder=5)
@@ -281,9 +274,9 @@ def plot_feature_importance(dim_score, prediction, label, meta=None, top_n=10): 
         top = np.argsort(share)[::-1][:min(top_n, len(share))]
         ax.bar(range(len(top)), share[top], color=color, alpha=0.75)
         ax.set_xticks(range(len(top)))
-        ax.set_xticklabels(top, rotation=45)
+        ax.set_xticklabels(top + 1, rotation=45)
     for ax in axes[1]:
-        ax.set_xlabel("Feature index", fontsize=11)
+        ax.set_xlabel("Feature (1-based)", fontsize=11)
     for ax in axes[:, 0]:
         ax.set_ylabel("Share of anomaly score (%)", fontsize=11)
     if meta:

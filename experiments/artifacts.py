@@ -55,7 +55,7 @@ class ArtifactWriter:
                 if np.any(mask):
                     feat_imp = np.mean(dim_score[mask], axis=0)
                     feat_df = pd.DataFrame({
-                        "Feature_Index": range(len(feat_imp)),
+                        "Feature_Index": range(1, len(feat_imp) + 1),   # 1-based, as SMD's interpretation_label
                         "Importance": feat_imp,
                     }).sort_values("Importance", ascending=False)
                     feat_df.to_csv(art_dir / f"feature_importance_{group_name}.csv", index=False)

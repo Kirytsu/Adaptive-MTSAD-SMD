@@ -11,18 +11,19 @@ from matplotlib.patches import Patch
 
 TRAIN, TEST, SHIFTED = "#9E9E9E", "#1E88E5", "#E53935"
 COLOUR_LIMIT = 2   # the heatmap's colour range, in train standard deviations; larger values are clipped
-TOP_FEATURES = 20   # rows shown: the features whose test mean moved furthest from the train mean
 
 
-def plot_heatmap(machine, r, top=TOP_FEATURES, periods=("train", "test")):
-    """One machine: every feature against every day, train then test. Colour is the day's mean of the feature in train
-    standard deviations; the strip above marks train days, test days and shifted test days (a blank day was left out).
-    `periods` names the two periods (`("first half", "second half")` when train is screened against itself)."""
+def plot_heatmap(machine, r, periods=("train", "test")):
+    """One machine: every feature against every day, train then test, rows in feature order and numbered from 1. Colour
+    is the day's mean of the feature in train standard deviations; a feature constant in train is a blank row. The strip
+    above marks train days, test days and shifted test days (a blank day was left out). `periods` names the two periods
+    (`("first half", "second half")` when train is screened against itself)."""
     ref, cmp = periods
-    n_tr = r["n_train"]
-    grid, status = r["grid"][:top], r["status"]
+    n_tr, status = r["n_train"], r["status"]
+    grid = np.full((r["n_features"], r["grid"].shape[1]), np.nan)
+    grid[r["features"]] = r["grid"]
     n = grid.shape[1]
-    fig, (strip, ax) = plt.subplots(2, 1, figsize=(7.6, 6.6), layout="constrained", sharex=True,
+    fig, (strip, ax) = plt.subplots(2, 1, figsize=(7.6, 8.4), layout="constrained", sharex=True,
                                     gridspec_kw={"height_ratios": [0.6, 12]})
     strip.imshow(status[None, :], aspect="auto", cmap=ListedColormap([TRAIN, TEST, SHIFTED]), vmin=0, vmax=2,
                  interpolation="nearest")
@@ -34,7 +35,7 @@ def plot_heatmap(machine, r, top=TOP_FEATURES, periods=("train", "test")):
     im = ax.imshow(grid, aspect="auto", cmap=cmap, vmin=-COLOUR_LIMIT, vmax=COLOUR_LIMIT, interpolation="nearest")
     for a in (ax, strip):
         a.axvline(n_tr - 0.5, color="black", linewidth=1)
-    ax.set_yticks(range(len(grid)), [str(f) for f in r["features"][:top]], fontsize=9)
+    ax.set_yticks(range(len(grid)), [str(f + 1) for f in range(len(grid))], fontsize=9)
     ticks = [i for i in range(n) if (i + 1) % 4 == 0]
     ax.set_xticks(ticks, [str(i + 1) for i in ticks], fontsize=9)
     ax.set_xlabel(f"Day ({ref} | {cmp})", fontsize=11)

@@ -92,4 +92,4 @@ def screen(train, test, label, day=DAY):
                 novel=novel, share=novel / len(te), ratio=float(np.median(s_te / s_tr.max())), p=p, verdict=verdict(p),
                 novel_no_gap=novel0, p_no_gap=novel_p(novel0, len(te), len(tr)), band=float(s_tr.max()),
                 band_no_gap=float(s0_tr.max()), train_scores=s_tr, test_scores=s_te, grid=grid[order],
-                features=np.flatnonzero(ok)[order], status=status)
+                features=np.flatnonzero(ok)[order], n_features=len(ok), status=status)
