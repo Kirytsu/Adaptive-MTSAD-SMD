@@ -110,6 +110,10 @@ def classification_metrics(y_true: np.ndarray, prediction: np.ndarray) -> dict:
     # On the raw prediction: point adjustment fills every segment from its first hit, so
     # a delay measured on it is zero by construction.
     event = event_metrics(y_true, prediction)
+    # Point-wise precision with a segment-aware recall: point adjustment inflates precision, not recall.
+    # F1_c is Garg et al.'s composite F-score (IEEE TNNLS 2021, arXiv 2109.11428, Eq. 5): recall over events.
+    # F1_c_PA pairs the same precision with Recall_PA, recall over the points of the segments caught.
+    hmean = lambda p, r: 2 * p * r / (p + r) if p + r > 0 else 0.0
 
     return {
         "Precision": float(precision),
@@ -119,6 +123,8 @@ def classification_metrics(y_true: np.ndarray, prediction: np.ndarray) -> dict:
         "Recall_PA": float(pa_recall),
         "F1_PA": float(pa_f1),
         "Event_Recall": event["Event_Recall"],
+        "F1_c": float(hmean(precision, event["Event_Recall"])),
+        "F1_c_PA": float(hmean(precision, pa_recall)),
         "Avg_Delay": event["Avg_Delay"],
         "PA_Prediction": pa_pred,
         **confusion_counts(y_true, prediction),

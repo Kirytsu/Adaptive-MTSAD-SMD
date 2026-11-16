@@ -56,6 +56,9 @@ class Evaluator:
             "Precision_PA": round(cls["Precision_PA"], 4),
             "Recall_PA": round(cls["Recall_PA"], 4),
             "F1_PA": round(cls["F1_PA"], 4),
+            "Event_Recall": round(cls["Event_Recall"], 4),
+            "F1_c": round(cls["F1_c"], 4),
+            "F1_c_PA": round(cls["F1_c_PA"], 4),
             "Avg_Delay": _round(cls["Avg_Delay"], 2),
             # Raw confusion counts — what a micro-aggregation pools across machines,
             # rather than averaging each machine's own rate (`tsad/reporting/aggregate.py`).
