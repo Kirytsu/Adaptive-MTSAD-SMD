@@ -246,19 +246,6 @@ class Detector(abc.ABC):
                 for param in self.model_obj.parameters():
                     param.requires_grad = True
 
-    def adapted_state(self) -> dict:
-        """Everything test-time adaptation changes (weights, trend, side-networks), copied: a checkpoint the S4-gate
-        can roll back to (`load_adapted_state`) when an update made the scores worse."""
-        import copy
-        parts = {"model": self.model_obj, "detrender": self.detrender, "sana_in": self.sana_in, "sana_out": self.sana_out}
-        return {k: copy.deepcopy(m.state_dict()) for k, m in parts.items() if m is not None}
-
-    def load_adapted_state(self, state: dict) -> None:
-        parts = {"model": self.model_obj, "detrender": self.detrender, "sana_in": self.sana_in, "sana_out": self.sana_out}
-        for k, m in parts.items():
-            if m is not None and k in state:
-                m.load_state_dict(state[k])
-
     # ------------------------------------------------------------------
     # Hooks an adaptation method may need (see tsad/adaptation/)
     # ------------------------------------------------------------------

@@ -120,7 +120,6 @@ class CANDIStrategy(TTAStrategy):
         self.references = ReferenceSets.build(val_scores, val_representations, cfg.anomaly_ratio)
         self._detector = detector
         self._last_masks = (np.zeros(0, bool), np.zeros(0, bool))
-        self._clip_factor = 1.0
         self._buffers: dict[str, list[np.ndarray]] = {"hard": [], "moderate": []}
         self.admitted = {"hard": 0, "moderate": 0}
 
@@ -160,11 +159,10 @@ class CANDIStrategy(TTAStrategy):
         return sum(len(chunk) for chunk in self._buffers[which])
 
     # -- the loop -------------------------------------------------------
-    def update(self, detector, x_batch, scores, external_mask=None, clip_factor=1.0) -> TTAUpdateResult:
+    def update(self, detector, x_batch, scores, external_mask=None) -> TTAUpdateResult:
         import time
 
         self._detector = detector
-        self._clip_factor = clip_factor
         scores = np.asarray(scores, dtype=np.float32)
         window_scores = scores.mean(axis=1) if scores.ndim == 2 else scores
 
@@ -206,8 +204,7 @@ class CANDIStrategy(TTAStrategy):
         eval mode. It is switched off only for a backbone that holds a recurrent layer; the
         gradient is the same either way, and SANA's Conv1d runs faster with cudnn."""
         optimizer = self.optimizer_for(detector)
-        # `grad_clip`, scaled by the gating level when `tta.clip_scale == "level"` (factor 1 otherwise)
-        optimizer.clip_norm = self.cfg.grad_clip * self._clip_factor if self.cfg.grad_clip is not None else None
+        optimizer.clip_norm = self.cfg.grad_clip if self.cfg.grad_clip is not None else None
         recurrent = any(isinstance(m, torch.nn.RNNBase) for m in detector.model_obj.modules())
         with torch.backends.cudnn.flags(enabled=not recurrent):
             for _ in range(self.steps):

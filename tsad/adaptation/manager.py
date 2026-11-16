@@ -84,29 +84,20 @@ class TTAManager:
         if self.enabled and getattr(detector, "is_adaptive", False):
             self._get_strategy(detector)
 
-    def update(self, detector, x_batch: np.ndarray, scores: np.ndarray, external_mask: np.ndarray = None,
-               clip_factor: float = 1.0) -> TTAUpdateResult:
+    def update(self, detector, x_batch: np.ndarray, scores: np.ndarray, external_mask: np.ndarray = None) -> TTAUpdateResult:
         """
         Coordinate the TTA update for one detector on one batch.
 
         external_mask, if provided (S4-gate's dynamic threshold), bypasses the
         strategy's own gating decision — see `TTAStrategy.update`. `scores` arrive already
-        capped (`tsad.evaluation.cap_scores`); the manager does not cap them again. `clip_factor` multiplies the
-        update's gradient-norm limit (`tta.clip_scale == "level"`: the cell passes current level / start level).
+        capped (`tsad.evaluation.cap_scores`); the manager does not cap them again.
         """
         n = len(scores)
         if not self.enabled or not getattr(detector, "is_adaptive", False):
             return TTAUpdateResult(total_count=n, update_mask=np.zeros(n, dtype=bool))
 
         strategy = self._get_strategy(detector)
-        return strategy.update(detector, x_batch, scores, external_mask=external_mask, clip_factor=clip_factor)
-
-    def forget_momentum(self, detector) -> None:
-        """Clear the optimizer's momentum, after the detector was rolled back to a checkpoint: the momentum carries the
-        direction of the updates being undone."""
-        strategy = self._strategies.get(detector.model_name)
-        if strategy is not None:
-            strategy.optimizer_for(detector).state.clear()
+        return strategy.update(detector, x_batch, scores, external_mask=external_mask)
 
     def _get_strategy(self, detector):
         name = detector.model_name

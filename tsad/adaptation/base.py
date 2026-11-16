@@ -25,9 +25,7 @@ class TTAUpdateResult:
 def clipped_sgd(params, clip_norm=None, **sgd):
     """`torch.optim.SGD` that clips the gradient norm to `clip_norm` before every step (None:
     plain SGD). The CANDI paper clips the test-time update at norm 0.5; `reference/CANDI/config.py:97-98`
-    declares it and the released adapters never apply it.
-
-    The caller may set `clip_norm` between steps (`TTAConfig.clip_scale` scales it per update)."""
+    declares it and the released adapters never apply it."""
     import torch
 
     class ClippedSGD(torch.optim.SGD):
@@ -70,7 +68,7 @@ class TTAStrategy(abc.ABC):
         """
 
     def update(self, detector, x_batch: np.ndarray, scores: np.ndarray,
-               external_mask: np.ndarray = None, clip_factor: float = 1.0) -> TTAUpdateResult:
+               external_mask: np.ndarray = None) -> TTAUpdateResult:
         scores = np.asarray(scores, dtype=np.float32)
         total = scores.size
         if total == 0:
@@ -92,7 +90,7 @@ class TTAStrategy(abc.ABC):
 
         t0 = time.perf_counter()
         optimizer = self.optimizer_for(detector)
-        optimizer.clip_norm = self.grad_clip * clip_factor if self.grad_clip is not None else None
+        optimizer.clip_norm = self.grad_clip if self.grad_clip is not None else None
         detector.update(x_batch, mask, optimizer=optimizer)
 
         elapsed = time.perf_counter() - t0

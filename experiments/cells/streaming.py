@@ -19,7 +19,6 @@ References:
   Siffer et al., "Anomaly Detection in Streams with Extreme Value Theory", KDD 2017
   (DSPOT) for the streaming threshold.
 """
-import copy
 import time
 
 import numpy as np
@@ -75,105 +74,6 @@ class _UpdateStats:
     @property
     def update_ratio(self) -> float:
         return self.selected / self.seen if self.seen > 0 else 0.0
-
-
-def _level_ratio(policy, start) -> float:
-    """Current drift level / start level of the gating policy's DSPOT window (a recalibration's jump in level does not
-    count, `drift_level`); 1 for a policy without a level or one that is not positive and finite."""
-    now = getattr(policy, "drift_level", None)
-    if any(v is None or not np.isfinite(v) or v <= 0 for v in (start, now)):
-        return 1.0
-    return now / start
-
-
-class _HourHold:
-    """Windows of an S4-gate stream whose hour the threshold policy has not judged yet (`dspot_recal`).
-
-    Each window is one policy step. A window leaves once its hour is complete, with its mask cleared if the policy
-    flagged that hour a spike or held it (the day after a shift or a recovery); the rest stay for a later batch."""
-
-    def __init__(self):
-        self.rows = None    # (x, point scores, mask, labels, step) of the waiting windows
-        self.n = 0
-
-    def push(self, batch, policy, stale=()) -> list:
-        x, point_scores, mask, labels = batch
-        step = np.arange(self.n, self.n + len(x))
-        self.n += len(x)
-        new = (x, point_scores, mask, labels, step)
-        self.rows = new if self.rows is None else tuple(np.concatenate(pair) for pair in zip(self.rows, new))
-        return self.release(policy, stale)
-
-    def release(self, policy, stale=()) -> list:
-        """The windows of judged hours. A spike or held hour is not learned; a `stale` hour always is, alarms included:
-        the frozen model does not see what the adapted one alarms on, so the model is behind the data and only learning
-        can bring it back (1-6, 2026-10-31: after the anomaly every window alarmed, nothing was learned, the scores
-        stayed up and the threshold was fitted to them)."""
-        if self.rows is None:
-            return []
-        x, point_scores, mask, labels, step = self.rows
-        hour = step // policy.hour
-        ready = hour < len(policy.hour_spikes)
-        if not ready.any():
-            return []
-        self.rows = None if ready.all() else tuple(a[~ready] for a in self.rows)
-        spike = (np.asarray(policy.hour_spikes) | np.asarray(policy.hour_held))[hour[ready]]
-        behind = np.array([h < len(stale) and stale[h] for h in hour[ready]], dtype=bool)
-        return [(x[ready], point_scores[ready], (mask[ready] & ~spike[:, None]) | behind[:, None], labels[ready])]
-
-
-class _ScoreCheck:
-    """S4-gate behind `dspot_recal`: adaptation should bring the scores down, never far up and stay there (the user,
-    2026-10-31: "if it looks like new normal then expect the weight and score to come down not the vice versa"). A
-    frozen copy of the detector, the S3 model, scores every window. Each hour (`policy.hour` windows) the adapted median
-    is compared with Tukey's far-out fence of the frozen scores on the same windows (Q3 + 3 x IQR), on every window, so
-    an hour the gate rejected whole is judged too. High for a while is a transition: only a run of failing hours a day
-    long whose newer half has not fallen below the lower quartile of its older half is wrong. Then the detector goes back to the checkpoint, its
-    momentum is cleared, and learning waits until an hour passes, at most `depth` windows. Weights become the checkpoint
-    only after a whole later hour passed, since the hour just judged was scored by older weights."""
-
-    def __init__(self, detector, frozen, hour: int, depth: int):
-        self.frozen, self.hour, self.depth = frozen, int(hour), int(depth)
-        self.state = self.pending = detector.adapted_state()
-        self.n, self.pause_until, self.rollbacks, self.stale = 0, 0, [], []
-        self._adapted, self._frozen, self._failing = [], [], []
-
-    @property
-    def paused(self) -> bool:
-        return self.n < self.pause_until
-
-    def observe(self, detector, manager, x, adapted, normal) -> None:
-        frozen = cap_scores(self.frozen.score(x)[0])
-        per_window = lambda v: np.asarray(v, dtype=np.float64).reshape(len(x), -1).mean(axis=1)
-        for a, f in zip(per_window(adapted), per_window(frozen)):
-            self._adapted.append(float(a))
-            self._frozen.append(float(f))
-            self.n += 1
-            if self.n % self.hour == 0:
-                self._judge(detector, manager)
-
-    def _judge(self, detector, manager) -> None:
-        adapted, frozen = self._adapted, self._frozen
-        self._adapted, self._frozen = [], []
-        q1, q3 = np.percentile(frozen, [25, 75])
-        median = float(np.median(adapted))
-        self.stale.append(median > q3 + 3.0 * (q3 - q1))
-        if median <= q3 + 3.0 * (q3 - q1):
-            self._failing, self.pause_until = [], 0
-            self.state, self.pending = self.pending, detector.adapted_state()
-            return
-        if self.paused:
-            return
-        self._failing.append(median)
-        half = len(self._failing) // 2
-        if len(self._failing) * self.hour >= self.depth \
-                and np.median(self._failing[half:]) >= np.percentile(self._failing[:half], 25):
-            detector.load_adapted_state(self.state)
-            manager.forget_momentum(detector)
-            self.pending = self.state
-            self.pause_until = self.n + self.depth
-            self.rollbacks.append(self.n)
-            self._failing = []
 
 
 def run_streaming(
@@ -251,40 +151,18 @@ def run_streaming(
         if tta_manager is not None else None
     )
 
-    # The frozen copies are taken before `prepare`, which attaches CANDI's side-networks: they score as the S3 model.
-    gating = gate_policies or policies
-    frozen = {}
-    if tta_manager is not None and policies is not None:
-        frozen = {e.model_name: copy.deepcopy(e) for e in detectors if hasattr(gating[e.model_name], "hour_spikes")}
     if tta_manager is not None:
         for detector in detectors:
             tta_manager.prepare(detector)
-
-    # `dspot_recal` judges whole hours, so its S4-gate windows wait in a hold until their hour is judged; a spike hour is
-    # not learned from. Any other policy (and a second gate policy) updates on each batch as it arrives.
-    hold, check = {}, {}
-    if tta_manager is not None and policies is not None:
-        hold = {n: _HourHold() for n in names if hasattr(gating[n], "hour_spikes")}
-        check = {e.model_name: _ScoreCheck(e, frozen[e.model_name], gating[e.model_name].hour,
-                                           gating[e.model_name].depth) for e in detectors if e.model_name in frozen}
-
-    # `tta.clip_scale == "level"`: each update's gradient-norm limit is scaled by the gating policy's normal level when the
-    # update runs over its level at calibration.
-    level_start = ({n: getattr(gating[n], "drift_level", None) for n in names}
-                   if tta_manager is not None and policies is not None and tta_manager.tta.clip_scale == "level" else {})
 
     def learn(detector, batches):
         """Gate the trend, then the update, on each (windows, point scores, mask, labels) it is given. A rejected window
         moves neither."""
         for x, point_scores, mask, labels in batches:
-            if detector.model_name in check and check[detector.model_name].paused:
-                mask = np.zeros_like(mask)              # rolled back: no learning until an hour passes
             if tta_manager.detrend_gated:
                 mask = tta_manager.gate(detector, point_scores, mask)
                 detector.observe(x, mask)
-            name = detector.model_name
-            scale = {"clip_factor": _level_ratio(gating[name], level_start[name])} if name in level_start else {}
-            update_result = tta_manager.update(detector, x, point_scores, external_mask=mask, **scale)
+            update_result = tta_manager.update(detector, x, point_scores, external_mask=mask)
             if update_result is not None:
                 stats[detector.model_name].add(update_result, labels)
 
@@ -346,21 +224,7 @@ def run_streaming(
                 if tta_manager.observe_after_score:
                     detector.observe(input_x)
                 point_scores = cap_scores(detector.point_scores(input_x))
-            batch = (input_x, point_scores, external_mask, batch_labels)
-            if name in hold and np.size(gate_preds) != len(input_x):
-                raise ValueError("the hour gate needs one policy step per window")
-            if name in check:
-                check[name].observe(detector, tta_manager, input_x, batch_scores, np.asarray(gate_preds).reshape(-1) == 0)
-            learn(detector, hold[name].push(batch, gating[name], check[name].stale) if name in hold else [batch])
-
-    for name, held in hold.items():   # the stream's last, partial hour is judged as it stands
-        gating[name].judge_open_hour()
-        learn(next(d for d in detectors if d.model_name == name), held.release(gating[name], check[name].stale))
-        spikes = gating[name].hour_spikes
-        print(f"    [{name}] {sum(spikes)} of {len(spikes)} hours were spikes, {sum(gating[name].hour_held)} held after "
-              f"a recalibration (not learned)")
-    for name, c in check.items():
-        print(f"    [{name}] score check: {len(c.rollbacks)} rollback(s)" + (f" at window {c.rollbacks}" if c.rollbacks else ""))
+            learn(detector, [(input_x, point_scores, external_mask, batch_labels)])
 
     results = []
     for detector in detectors:
