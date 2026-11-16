@@ -7,11 +7,12 @@ from tsad.detectors.base import Detector, ScoreResult, flatten_windows
 
 class PCAWrapper:
     """PyOD/TSB-AD's PCA score, not sklearn reconstruction error: the sum of each sample's
-    weighted Euclidean distance to every fitted principal component, weighting components
-    by `1 / explained_variance_ratio_` so the low-variance ones (where an outlier stands
-    out most) dominate (`reference/CANDI/TSB-AD/TSB_AD/models/PCA.py:271-289`, `weighted=True`,
-    `n_selected_components=None` — every component is selected, so the reference's
-    `components_[-n_selected:]` slice is the full, order-independent set)."""
+    Euclidean distance to every kept principal component, each divided by that component's
+    `explained_variance_ratio_` (`reference/CANDI/TSB-AD/TSB_AD/models/PCA.py:271-289`,
+    `weighted=True`, `n_selected_components=None`, so every kept component is used).
+    `cdist` measures the distance to the tip of each unit eigenvector, not to a hyperplane:
+    the score is mostly the sample's distance from the mean. With `n_components=0.25` only
+    the largest components are kept. It is a TSB-AD baseline, not Shyu et al. (2003)'s score."""
 
     def __init__(self, n_components=0.95):
         self.model = PCA(n_components=n_components)

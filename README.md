@@ -93,13 +93,14 @@ plus an oracle ceiling that is never compared as a peer.
   In S4-gate the same DSPOT, at risk 0.01, decides what the adapter learns from and makes the
   reported predictions (`gate_risk` unset).
 - **`dspot_recal`** — this project's own addition, not Siffer's, in the `thesis` run beside plain DSPOT (it replaced NDT
-  on 2026-10-30). Plain DSPOT decides every alarm; a memory of hourly score statistics decides when and on what it is
-  recalibrated: a stretch still alarming after a day is refitted to only if every hour sits above the level before it
-  and its hourly spread is below the day before it (otherwise it is a suspected anomaly and never adapted to); a quiet
-  day refits only if the threshold sits above the day's highest score by more than the day's own tail, pruning the
-  fewest largest peaks; once the data recovers from a suspected stretch, the newest day is fitted a day later; a
-  recalibration is undone if the data drops back below the level before its stretch. No parameters beyond DSPOT's own
-  and `dspot_recal_hour = 60` (`tsad/thresholds/dspot.py`, `DspotRecalPolicy`).
+  on 2026-10-30). Plain DSPOT with two corrections. Every hour, a one-sided CUSUM raises the extreme quantile a little
+  after an hour with a near alarm (an excess within the peaks' Q3 + 3 IQR) and lets it back down after a quiet hour,
+  never below plain DSPOT (`dspot_recal_eta = 0.1`, allowance the validation's share of alarm hours). At most once a
+  day, a trigger refits DSPOT: too low when every hourly median of the last day is over the threshold (DSPOT
+  calibrated again on that day), too high when the last day had no alarm, moved down against the 7 days before, and
+  the threshold sits above max(day max, median daily peak of the 7 days) + 3 IQR (the GPD refitted on the peaks under
+  that). Too low only raises the threshold, too high only lowers it. `dspot_recal_hour = 60`, `peak_fence_days = 7`
+  (`tsad/thresholds/dspot_recal.py`, `DspotRecalPolicy`).
 - **NDT** — Hundman et al., arXiv:1802.04431. EWMA-smoothed errors over `h = 1440` (telemanom's
   2100 scaled to one day of one-minute SMD rows, with batch 60 (one hour), smoothing span 60 and error buffer 60);
   `ε = μ(e_s) + z·σ(e_s)` with `z ∈ {2.5 … 10.0}` (telemanom's code searches 2.5 … 11.5 and falls back to 12; ours follows the code) chosen by

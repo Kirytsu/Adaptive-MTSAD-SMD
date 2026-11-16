@@ -28,7 +28,8 @@ class IFDetector(Detector):
     renormalization, a different axis than this project's global per-feature
     `StandardScaler`). Skipped here for the same reason `pca.py` skips its own internal
     standardizer: re-normalising data the shared `Preprocessor` already scaled upstream
-    would double-normalise it."""
+    would double-normalise it. Tried on 2026-11-11 with window 10 (S1, seed 2023): AUROC fell on
+    all five machines checked (1-1 0.749 -> 0.415, 3-11 0.609 -> 0.311), so it stays off."""
 
     def __init__(self, model_name: str, params: IsolationForestParams,
                  train: TrainConfig, tta: TTAConfig):

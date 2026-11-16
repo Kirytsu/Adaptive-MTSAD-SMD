@@ -29,5 +29,8 @@ Thumbs.db
 # Upstream repos cloned locally for reference; never pushed (see CLAUDE.md)
 /reference/
 
+*.docx
+~$*.docx
+
 # Local launcher: hard-coded machine path, pins the venv python for the GPU build of PyTorch
 /run_gpu.ps1
