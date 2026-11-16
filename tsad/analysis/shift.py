@@ -62,6 +62,77 @@ def day_means(sets, n_features):
     return np.array([s.mean(0) if len(s) else np.full(n_features, np.nan) for s in sets]).T
 
 
+def screen_periods(fit, val, test, label, day=DAY):
+    """The screen against the period a model is fit on. `fit` is the reference; validation and test days are each
+    scored against the fit days, so a shift that already starts in the validation tail is seen (the screen above folds
+    that tail into train). Features are standardised by the fit mean and standard deviation. Returns per period the
+    day scores and shifted flags, the band (largest fit-to-fit score, neighbours left out), the binomial p-values, and
+    the feature-by-day grid of daily means (fit, validation, test days) for a heatmap."""
+    mu, sd = fit.mean(0), fit.std(0)
+    ok = sd > 0
+    # The heatmap shows every feature: one constant in fit is shown as its sign of change (+-1e6, i.e. off the colour
+    # scale) and 0 where it stays at its fit value. The distance uses the non-constant features only, as `screen` does.
+    shown_scale = np.where(ok, sd, 1e-6)
+    full = [(x - mu) / shown_scale for x in (fit, val, test)]
+    fit, val, test = ((x[:, ok] - mu[ok]) / sd[ok] for x in (fit, val, test))
+    normal = np.asarray(label) == 0
+    f_days, _ = days(fit, day)
+    v_days, _ = days(val, day)
+    t_all, kept = days(test, day, normal)
+    shown = np.array(kept) >= MIN_KEPT
+    t_days = [d for d, u in zip(t_all, shown) if u]
+    m = energy_matrix(f_days + v_days + t_days)
+    s_fit, s_rest = novelty(m, len(f_days), gap=1)
+    band = s_fit.max()
+    s_val, s_test = s_rest[:len(v_days)], s_rest[len(v_days):]
+    test_scores = np.full(len(t_all), np.nan)
+    test_scores[np.flatnonzero(shown)] = s_test
+    n_all = len(ok)
+    grid = np.hstack([day_means(days(full[0], day)[0], n_all), day_means(days(full[1], day)[0], n_all),
+                      day_means(days(full[2], day, normal)[0], n_all)])
+    grid[:, len(f_days) + len(v_days) + np.flatnonzero(~shown)] = np.nan
+    grid[~ok] = np.sign(np.round(grid[~ok], 6)) * 1e6        # constant in fit: only the sign of a change is shown
+    out = dict(fit_scores=s_fit, val_scores=s_val, test_scores=test_scores, band=float(band), grid=grid,
+               features=np.arange(n_all), constant_in_fit=~ok)
+    for name, s in (("val", s_val), ("test", s_test)):
+        novel = int((s > band).sum())
+        out[f"{name}_novel"], out[f"{name}_days"] = novel, len(s)
+        out[f"{name}_p"] = novel_p(novel, len(s), len(f_days))
+        out[f"{name}_verdict"] = verdict(out[f"{name}_p"])
+    return out
+
+
+SCORE_BAND = (5, 95)        # a day's median score outside the validation q5..q95 is a shifted day (this project's rule)
+SCORE_SHARE = 0.25          # and a quarter of the days shifted makes the machine's score shifted (4 of 16, as above)
+
+
+def score_shift(val, test, label, day=DAY):
+    """Does a detector's score on normal test windows leave where its validation scores sit? Test windows labelled
+    anomalous are dropped; the rest is cut into days, a day keeping under half its windows is left out. Returns per
+    period the daily quartiles of the score, the validation band, the shifted flags and the machine verdict. The band
+    and the share are this project's choices, not taken from a reference."""
+    lo, hi = np.percentile(val, SCORE_BAND)
+    label = np.asarray(label)
+    v_days, _ = days(np.asarray(val)[:, None], day)
+    t_all, kept = days(np.asarray(test)[:, None], day, label == 0)
+    anom, _ = days(np.asarray(test)[:, None], day, label == 1)
+    pct = lambda ds: np.array([np.percentile(d, [5, 25, 50, 75, 95]) if len(d) else [np.nan] * 5 for d in ds])
+    q_val = pct(v_days)
+    q_test = pct(t_all)
+    q_test[np.array(kept) < MIN_KEPT] = np.nan
+    anomaly_max = np.array([d.max() if len(d) else np.nan for d in anom])
+    med = q_test[:, 2]
+    up, down = med > hi, med < lo
+    used = int(np.isfinite(med).sum())
+    share = (up | down).sum() / used
+    return dict(val_percentiles=q_val, test_percentiles=q_test, anomaly_max=anomaly_max,
+                band=(float(lo), float(hi)), up=up, down=down,
+                shifted=up | down, days=used, novel=int((up | down).sum()), share=float(share),
+                verdict="shifted" if share >= SCORE_SHARE else "not shifted",
+                direction="up" if up.any() and not down.any() else "down" if down.any() and not up.any()
+                else "both" if up.any() else "-")
+
+
 def screen(train, test, label, day=DAY):
     """The shift screen of one machine: `train` and `test` are row-by-feature arrays, `label` marks test anomalies.
     Features are standardised by the train mean and standard deviation, so a few high-variance features do not decide
