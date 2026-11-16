@@ -14,7 +14,8 @@ from .base import (  # noqa: F401  (quantile_name and is_quantile_name are re-ex
     parse_quantile_name,
     quantile_name,
 )
-from .dspot import DspotPolicy, DspotRecalPolicy
+from .dspot import DspotPolicy
+from .dspot_recal import DspotRecalPolicy
 from .fence import PeakFencePolicy
 from .ndt import NdtPolicy
 from .oracle import OraclePolicy
