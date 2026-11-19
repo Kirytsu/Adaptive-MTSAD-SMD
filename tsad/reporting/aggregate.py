@@ -17,16 +17,16 @@ definition; this project's own operational reading is:
 AUROC/AUPRC have no micro form: they are threshold-free ranking metrics over each
 detector's own score distribution, and pooling raw scores across independently-fit,
 independently-scaled detectors is not a meaningful single ranking problem. They are
-simple/macro only. F1_PA is likewise simple/macro only — a pooled PA-adjusted confusion
+simple/macro only. The composite F-score is likewise simple/macro only — a pooled PA-adjusted confusion
 count would need per-segment information this table does not carry.
 """
 import numpy as np
 import pandas as pd
 
-GROUP_KEYS = ["Scenario", "Model", "Threshold", "Threshold_Type"]
+GROUP_KEYS = ["Scenario", "TTA", "Model", "Threshold", "Threshold type"]
 _RANKING_METRICS = ["AUROC", "AUPRC"]
-_MEAN_METRICS = ["F1", "Precision", "Recall", "F1_PA", "F1_c", "F1_c_PA", "Avg_Delay",
-                 "Test_Normal_FPR"] + _RANKING_METRICS
+_MEAN_METRICS = ["F1-score", "Precision", "Recall", "Composite F-score", "Recall PA", "Event recall",
+                 "Detection delay (min)", "Relative detection delay", "FPR"] + _RANKING_METRICS
 
 
 def aggregate_results(df: pd.DataFrame) -> dict:
@@ -49,7 +49,7 @@ def _simple(df: pd.DataFrame) -> pd.DataFrame:
     metrics = _present(df, _MEAN_METRICS)
     agg = {m: ["mean", "std"] for m in metrics}
     grouped = df.groupby(GROUP_KEYS, dropna=False).agg(agg)
-    grouped.columns = [f"{m}_Std" if stat == "std" else m for m, stat in grouped.columns]
+    grouped.columns = [f"{m} std" if stat == "std" else m for m, stat in grouped.columns]
     grouped["N_Rows"] = df.groupby(GROUP_KEYS, dropna=False).size()
     return grouped.reset_index()
 
@@ -61,7 +61,7 @@ def _macro(df: pd.DataFrame) -> pd.DataFrame:
     # ...then mean/std across machines, each one counted exactly once.
     agg = {m: ["mean", "std"] for m in metrics}
     grouped = per_machine.groupby(GROUP_KEYS, dropna=False).agg(agg)
-    grouped.columns = [f"{m}_Std" if stat == "std" else m for m, stat in grouped.columns]
+    grouped.columns = [f"{m} std" if stat == "std" else m for m, stat in grouped.columns]
     grouped["N_Machines"] = per_machine.groupby(GROUP_KEYS, dropna=False).size()
     return grouped.reset_index()
 
@@ -69,7 +69,7 @@ def _macro(df: pd.DataFrame) -> pd.DataFrame:
 def _micro(df: pd.DataFrame) -> pd.DataFrame:
     counts = _present(df, ["TP", "FP", "FN", "TN"])
     if not counts:
-        return pd.DataFrame(columns=GROUP_KEYS + ["Precision", "Recall", "F1", "N_Rows"])
+        return pd.DataFrame(columns=GROUP_KEYS + ["Precision", "Recall", "F1-score", "N_Rows"])
 
     pooled = df.groupby(GROUP_KEYS, dropna=False)[counts].sum()
     tp = pooled.get("TP", pd.Series(0, index=pooled.index))
@@ -89,6 +89,6 @@ def _micro(df: pd.DataFrame) -> pd.DataFrame:
     out = pooled.reset_index()
     out["Precision"] = precision
     out["Recall"] = recall
-    out["F1"] = f1
+    out["F1-score"] = f1
     out["N_Rows"] = df.groupby(GROUP_KEYS, dropna=False).size().values
     return out

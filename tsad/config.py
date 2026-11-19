@@ -104,8 +104,7 @@ class TTAConfig:
     # than `TrainConfig.lr`. 0.01 is inside M2N2's cross-dataset range and equals CANDI's
     # own (`CandiConfig.lr`, a separate field: the two methods do not share one value).
     # M2N2's yaml default is 1e-3 (`cfgs/test_defaults.yaml:21`) and its SMD scripts use
-    # 0.1 on 1-4 and 0.05 on 2-1. Provisional, with `gamma` and `CandiConfig`: decided
-    # again once the last-row score exists.
+    # 0.1 on 1-4 and 0.05 on 2-1.
     lr: float = 0.01
     # M2N2's test-time normalization. Switchable independently of `enabled`, because the
     # ablation that motivates it is the 2x2 of detrend against adaptation.
@@ -140,8 +139,7 @@ class CandiConfig:
     use_hard: bool = True
     use_moderate: bool = True
     # How a moderate (normal) sample is admitted: "and", CANDI's own (`adapter_candi.py:216`), needs the score side to say
-    # normal and the latent to sit near the validation's moderate set; "or" admits either. The thesis uses "and" to match the
-    # reference (the user, 2026-11-04; reverses the 2026-10-30 "or": under it the gate's rejection did not keep a window out).
+    # normal and the latent to sit near the validation's moderate set; "or" admits either.
     moderate_rule: Literal["and", "or"] = "and"
     # CANDI's stream batch (`reference/CANDI/config.py:70`, `_C.TEST.BATCH_SIZE`), where
     # M2N2's is `TTAConfig.batch_size`.
@@ -153,8 +151,7 @@ class CandiConfig:
     min_samples: int = 16         # buffer before an update runs
     steps: int = 5                # optimizer steps per update
     # Gradient-norm clip on the test-time update, for CANDI and for M2N2 run on CANDI's protocol. The paper states
-    # 0.5; the released code declares it (`reference/CANDI/config.py:97-98`) and never applies it. Without it CANDI's
-    # weights go non-finite on 2-8 (S4-gate, AUPRC 0.971 to 0.521; the user, 2026-10-28: "need clip").
+    # 0.5; the released code declares it (`reference/CANDI/config.py:97-98`) and never applies it.
     grad_clip: float | None = 0.5
     gating_init: float = 0.5      # SANA's initial gate
     # Detectors (by display name, e.g. "USAD") that run without false-positive mining, "everything below tau", while
@@ -185,12 +182,12 @@ class ThresholdConfig:
     pot_init_quantile: float = 0.98
     # DSPOT drift depth d: the threshold is fitted on X_i - mean(last d values).
     # Siffer et al. use d = 450, 10 and 50 in three separate runs; they give no default. 1440 is one day of SMD
-    # minutes (decided 2026-10-18 from a depth replay on the S2 scores: 10 flagged more than POT and lost F1 on shifted machines).
+    # minutes (a depth replay on the S2 scores: 10 flagged more than POT and lost F1 on shifted machines).
     dspot_depth: int = 1440
-    # `dspot_recal` (`tsad/thresholds/dspot_recal.py`, `DspotRecalPolicy`): one hour of steps, the unit that counts one alarm cluster once.
-    dspot_recal_hour: int = 60
+    # `rdspot` (`tsad/thresholds/rdspot.py`, `RDspotPolicy`): one hour of steps, the unit that counts one alarm cluster once.
+    rdspot_hour: int = 60
     # Step of the threshold's one-sided tracker, per hour: the default of quantile tracking (Angelopoulos et al. 2023, 0.1 B).
-    dspot_recal_eta: float = 0.1
+    rdspot_eta: float = 0.1
     # `peak_fence` (`tsad/thresholds/fence.py`): days of hourly peaks in the fence's memory, one week of an SMD machine's cycle.
     peak_fence_days: int = 7
     # Tukey 1977: the far-out fence (3 x IQR) alarms, the inner fence (1.5 x IQR) gates the update when `gate_risk` is set.
@@ -203,7 +200,7 @@ class ThresholdConfig:
     # more windows from the update. NDT has no risk, so its S4 gate is the same policy either way.
     gate_risk: Optional[float] = None
     # S4-gate: a policy of another method decides what the model learns, while `dynamic`'s policy makes the reported predictions
-    # (`peak_fence` reports, `dspot_recal` gates). None: `gate_risk` applies.
+    # (`peak_fence` reports, `rdspot` gates). None: `gate_risk` applies.
     gate_method: Optional[str] = None
     # S4-gate as S2's stream read by the streaming thresholds: the model adapts once under S2's static gate, and each dynamic
     # policy walks the adapted scores, instead of one adaptation stream per policy gated by that policy's own decisions. They
@@ -222,9 +219,9 @@ class ThresholdConfig:
     # (`reference/telemanom/config.yaml`, `errors.py`); 2100 is 30 batches of 70 one-minute points.
     # The window is telemanom's scaled by 1440/2100, one day of one-minute SMD rows (the sampling
     # interval is inferred from a daily periodogram peak near 1440 samples, not stated in
-    # `reference/`); p is a ratio and stays 0.13. Decided by the user on 2026-10-12 on that data
-    # ground, not selected by test labels. The batch, the span and the error buffer are 60, one hour
-    # (user, 2026-10-13), so a window holds 24 batches where telemanom's holds 30. A window of 60 with
+    # `reference/`); p is a ratio and stays 0.13, set on that data
+    # ground, not selected by test labels. The batch, the span and the error buffer are 60, one hour,
+    # so a window holds 24 batches where telemanom's holds 30. A window of 60 with
     # a buffer of 60 flags nothing (the buffer pads the whole window, past the half-window guardrail);
     # the S3 sweeps had F1 flat from window 1440 to 720 and falling below it. The values count
     # scores in the stream NDT is fed: at `stride_test` 1 that is one score per row for every
@@ -256,7 +253,7 @@ class MLPParams(ModelParams):
 
 @dataclass(frozen=True)
 class LSTMAEParams(ModelParams):
-    # 64 (user, 2026-10-13): inside Malhotra et al.'s 40 to 90 (Table 2), and S1 on 1-1 and 1-4 at 64, 128 and 256 differed by
+    # 64: inside Malhotra et al.'s 40 to 90 (Table 2), and S1 on 1-1 and 1-4 at 64, 128 and 256 differed by
     # at most 0.015 AUROC with 64 nominally highest (`scratch/results/lstm_hidden.csv`). M2N2's yaml has 128.
     hidden: int = 64
     n_layers: int = 1
@@ -272,7 +269,7 @@ class GRUAEParams(ModelParams):
 
 @dataclass(frozen=True)
 class USADParams(ModelParams):
-    # 38 (user, 2026-10-13): the USAD paper's SMD value (Table 7) and M2N2's SMD scripts; M2N2's yaml default is 40.
+    # 38: the USAD paper's SMD value (Table 7) and M2N2's SMD scripts; M2N2's yaml default is 40.
     latent_size: int = 38
     alpha: float = 0.1
     beta: float = 0.9

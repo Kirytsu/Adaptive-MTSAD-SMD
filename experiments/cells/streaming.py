@@ -23,10 +23,11 @@ import time
 
 import numpy as np
 
-from experiments.cells.result import CellResult, Scenario
+from experiments.cells.result import CellResult, Scenario, StepClock, threshold_timing
 from tsad.data import sliding_windows
 from tsad.evaluation import cap_scores
 from tsad.detectors.registry import detector_input
+from tsad.utils.timing import sync, timed
 
 
 class _UpdateStats:
@@ -36,6 +37,7 @@ class _UpdateStats:
 
     def __init__(self):
         self.elapsed_s = 0.0
+        self.update_s = []          # seconds of each update that ran (an unflushed buffer or an empty mask is none)
         self.selected = 0
         self.seen = 0
         self.contaminated = 0
@@ -43,6 +45,8 @@ class _UpdateStats:
 
     def add(self, update_result, batch_labels: np.ndarray) -> None:
         self.elapsed_s += update_result.elapsed_s
+        if update_result.elapsed_s > 0:
+            self.update_s.append(update_result.elapsed_s)
         self.selected += int(update_result.selected_count)
         self.seen += int(update_result.total_count)
         # Every anomaly in the batch, counted in the unit `total_count` counts in: one per
@@ -80,7 +84,7 @@ def run_streaming(
     detectors,
     views: dict,
     scores: dict,
-    train_s: dict,
+    timing: dict,
     alignments: dict,
     batch_size: int,
     tta_manager=None,
@@ -95,8 +99,9 @@ def run_streaming(
     scores : dict
         Model name -> the scores the runner computed offline (`["train"]` is carried
         into the result).
-    train_s : dict
-        Model name -> the fit time the runner measured, carried into the result.
+    timing : dict
+        Model name -> the fit, validation and offline-inference times the runner measured, carried
+        into the result; the cell overwrites the inference ones with its own and adds the TTA and threshold ones.
     alignments : dict
         Model name -> its `PointAlignment`; a streaming policy is fed `rows` of each batch,
         one score per evaluated row in time order.
@@ -135,7 +140,9 @@ def run_streaming(
     streaming_preds = {n: [] for n in names}
     streaming_ths = {n: [] for n in names}
     stats = {n: _UpdateStats() for n in names}
-    infer_ms = {n: 0.0 for n in names}
+    infer_clock = {n: StepClock() for n in names}
+    tta_clock = {n: StepClock() for n in names}
+    threshold_clock = {n: StepClock() for n in names}
     n_capped = {n: 0 for n in names}
 
     print(
@@ -183,12 +190,12 @@ def run_streaming(
             if tta_manager is not None and not tta_manager.observe_after_score and not gated_trend:
                 detector.observe(input_x)
 
-            t0 = time.perf_counter()
-            batch_scores, batch_dims = detector.score(input_x)
-            infer_ms[name] += (time.perf_counter() - t0) * 1000
+            (batch_scores, batch_dims), score_s = timed(detector.score, input_x)
             # Capped before the policy, the gate and the reported scores read it.
             n_capped[name] += int(np.sum(~np.isfinite(batch_scores)))
             batch_scores = cap_scores(batch_scores)
+            batch_rows = alignments[name].rows(batch_scores)
+            infer_clock[name].add(score_s, len(batch_rows))
 
             streaming_scores[name].append(batch_scores)
             if batch_dims is not None:
@@ -196,13 +203,14 @@ def run_streaming(
 
             batch_preds = gate_preds = None
             if policies is not None:
-                batch_preds, batch_th_trace = policies[name].predict(
-                    alignments[name].rows(batch_scores))
+                t0 = time.perf_counter()
+                batch_preds, batch_th_trace = policies[name].predict(batch_rows)
+                threshold_clock[name].add(time.perf_counter() - t0, len(batch_rows))
                 streaming_preds[name].append(batch_preds)
                 streaming_ths[name].append(batch_th_trace)
                 gate_preds = batch_preds
                 if gate_policies is not None:
-                    gate_preds, _ = gate_policies[name].predict(alignments[name].rows(batch_scores))
+                    gate_preds, _ = gate_policies[name].predict(batch_rows)
 
             if tta_manager is None:
                 continue
@@ -213,6 +221,10 @@ def run_streaming(
             # own frozen `tau`. With one (S4-gate) the streaming prediction is passed as
             # an explicit mask; a decision per window covers every timestep under it, which
             # is what a window-level threshold claims, and tiled timestep decisions keep theirs.
+            # The adaptation's whole cost per batch: the gate mask, the per-timestep gate scores, the trend update and
+            # the strategy's selection and steps (`stats.update_s` keeps the steps alone, one value per update).
+            sync()
+            adapt_t0 = time.perf_counter()
             external_mask = None
             if policies is not None:
                 normal = (np.asarray(gate_preds).reshape(-1) == 0)
@@ -225,6 +237,8 @@ def run_streaming(
                     detector.observe(input_x)
                 point_scores = cap_scores(detector.point_scores(input_x))
             learn(detector, [(input_x, point_scores, external_mask, batch_labels)])
+            sync()
+            tta_clock[name].add(time.perf_counter() - adapt_t0, len(batch_rows))
 
     results = []
     for detector in detectors:
@@ -240,16 +254,16 @@ def run_streaming(
         final_preds = final_ths = None
         line = f"  - [{name}] {tag}"
         if tta_manager is not None:
-            line += (f" Update_Ratio={model_stats.update_ratio:.2%}"
+            line += (f" Update ratio={model_stats.update_ratio:.2%}"
                      f" | Contamination={model_stats.contamination:.2%}"
-                      f" | Anomalies_Trained_On={model_stats.anomalies_admitted:.2%}")
+                      f" | Anomalies trained on={model_stats.anomalies_admitted:.2%}")
         if policies is not None:
             final_ths = np.concatenate(streaming_ths[name])
             final_preds = policies[name].finalize(
                 final_scores, np.concatenate(streaming_preds[name])
             )
             line += (f"{' |' if tta_manager is not None else ''}"
-                     f" DynTh Mean={np.mean(final_ths):.4f} | Flag Rate={np.mean(final_preds):.2%}")
+                     f" Mean threshold={np.mean(final_ths):.4f} | Alarm rate={np.mean(final_preds):.2%}")
         print(line)
         if n_capped[name]:
             print(f"    [WARN] {n_capped[name]} non-finite scores were capped (`cap_scores`).")
@@ -259,6 +273,21 @@ def run_streaming(
             if note:
                 print(f"    [{method_tag}] {note}")
 
+        run_timing = {**timing[name],
+                      "Inference time (ms/timestep)": infer_clock[name].mean * 1000,
+                      "Inference time (ms/timestep) max": infer_clock[name].max * 1000}
+        if tta_manager is not None:
+            updates = model_stats.update_s
+            run_timing.update({
+                "TTA update time (ms/update)": float(np.mean(updates)) * 1000 if updates else float("nan"),
+                "TTA update time (ms/update) max": max(updates) * 1000 if updates else float("nan"),
+                "TTA time (ms/timestep)": tta_clock[name].mean * 1000,
+                "TTA time (ms/timestep) max": tta_clock[name].max * 1000,
+                "TTA updates": len(updates),
+            })
+        if policies is not None:
+            run_timing = threshold_timing(run_timing, policies[name], threshold_clock[name])
+
         results.append(CellResult(
             scenario=scenario,
             label=scenario_name,
@@ -266,9 +295,7 @@ def run_streaming(
             anomaly_score_train=scores[name]["train"],
             anomaly_score_test=final_scores,
             anomaly_score_dim=final_dims,
-            train_s=train_s[name],
-            update_s=model_stats.elapsed_s,
-            infer_ms=infer_ms[name],
+            timing=run_timing,
             anomalies_trained_on=model_stats.anomalies_admitted,
             update_ratio=model_stats.update_ratio,
             prediction_dyn=final_preds,

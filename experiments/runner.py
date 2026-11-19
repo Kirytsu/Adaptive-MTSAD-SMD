@@ -21,8 +21,10 @@ from tsad.config import ExperimentConfig
 from tsad.data import Preprocessor, load_asd_machine, load_smd_machine
 from tsad.evaluation import Evaluator, PointAlignment, ScoreProcessor
 from tsad.thresholds import build_policy
+from tsad.thresholds.base import display_name
 from tsad.thresholds.static import QuantilePolicy
 from tsad.utils import Logger
+from tsad.utils.timing import timed
 
 from experiments.cells.result import CellResult, Scenario
 from experiments.cells.s1_offline import run_s1_offline
@@ -33,7 +35,7 @@ from experiments.fitting import build_detectors, fit_detectors, score_detectors
 from experiments.gate import gate_tau_for
 from experiments.policies import streaming_policies
 from experiments.results import ResultCollector
-from experiments.run_folder import RunFolder
+from experiments.run_folder import RunFolder, split_label
 from experiments.seeding import seed_everything
 
 
@@ -60,10 +62,10 @@ class ExperimentPipeline:
         # Per adaptive model name: what its TTA strategy calibrates on, built while scoring.
         self.calibration: dict[str, TTACalibration] = {}
         self.score_processor: ScoreProcessor | None = None
-        # Timing the runner measures per model name and hands to the cells: fit time, and
-        # the time to score the test windows offline (S1's inference time).
-        self.train_s: dict = {}
-        self.infer_ms: dict = {}
+        # Timing the runner measures per model name and hands to the cells: fit time, the
+        # validation split's scoring and calibration, and the time to score the test windows
+        # offline (S1's inference time).
+        self.timing: dict = {}
 
     @property
     def stream_batch(self) -> int:
@@ -77,11 +79,11 @@ class ExperimentPipeline:
         # Seeded per experiment, not once per process: `run.py` runs many experiments in
         # one process, and each must start from the same RNG state as if it ran alone.
         seed_everything(self.cfg.train.seed)
-        self.folder = RunFolder(self.dataset, self.machine, model_names, self.cfg)
+        self.folder = RunFolder(self.dataset, self.machine, model_names, self.cfg, scenarios)
         self.collector = ResultCollector(self.dataset, self.machine, self.folder.metrics_file)
         self.artifacts = ArtifactWriter(self.folder, self.machine, self.cfg)
         print(f"  [TTA] Initializing with method: "
-              f"{self.cfg.tta.method.upper() if self.cfg.tta.enabled else 'OFF'}")
+              f"{self.folder.adapter.upper() if self.folder.adapter != 'none' else 'OFF'}")
         self.preprocessor = Preprocessor(self.cfg.preprocess)
         self.evaluator = Evaluator(self.cfg.threshold.target_fpr)
         self.score_processor = ScoreProcessor(norm_type=self.cfg.threshold.score_norm)
@@ -103,7 +105,7 @@ class ExperimentPipeline:
 
             print(f"[3/5] Fitting models: {model_names}...")
             detectors = build_detectors(self.cfg, model_names, self.views["meta"])
-            self.train_s = fit_detectors(detectors, self.views)
+            fit_timing = fit_detectors(detectors, self.views)
             self.detectors = detectors
             meta = self.views["meta"]
             self.alignments = {
@@ -114,8 +116,13 @@ class ExperimentPipeline:
             }
 
             print("[4/5] Scoring train/test windows...")
-            self.scores, self.infer_ms, self.calibration = score_detectors(
+            self.scores, score_timing, self.calibration = score_detectors(
                 detectors, self.views, self.cfg, self.alignments)
+            self.timing = {
+                name: {**fit_timing[name], **score_timing[name],
+                       "Validation time (s)": fit_timing[name]["Validation time (s)"] + score_timing[name]["Validation time (s)"]}
+                for name in fit_timing
+            }
             self._s2_results = None        # S2's stream, kept for `ThresholdConfig.s4_on_s2_scores`
             # No-op when `tta.enabled` is False; it still exists so cells dispatch uniformly.
             self.tta_manager = TTAManager(
@@ -130,7 +137,7 @@ class ExperimentPipeline:
                     self._run_s2_each_gate(detectors)
                     continue
                 results = self._run_scenario(scenario_name, detectors)
-                self._evaluate_results(results, self.cfg.threshold.static)
+                self._evaluate_results(results, self._static_for(scenario_name))
 
             print("Finalizing & saving results...")
             self.collector.save()
@@ -175,13 +182,12 @@ class ExperimentPipeline:
                 detector = next(d for d in detectors if d.model_name == s2.model_name)
                 scores = {s2.model_name: {**self.scores[s2.model_name], "test": self.alignments[s2.model_name].rows(s2.anomaly_score_test)}}
                 (walked,) = run_s3_threshold(
-                    [detector], len(self.views["y_test"]), scores, {s2.model_name: s2.train_s},
-                    {s2.model_name: s2.infer_ms},
+                    [detector], len(self.views["y_test"]), scores, {s2.model_name: s2.timing},
                     streaming_policies(dynamic_method, [detector], self.scores, self.cfg.threshold),
                     batch_size=self.stream_batch)
                 extra.append(dataclasses.replace(
                     s2, label=f"S4-GATE+DYN_{dynamic_method.upper()}+{s2.label.split('+', 1)[1]}", scenario=Scenario.S4_GATE,
-                    prediction_dyn=walked.prediction_dyn, threshold_trace=walked.threshold_trace))
+                    timing=walked.timing, prediction_dyn=walked.prediction_dyn, threshold_trace=walked.threshold_trace))
         return extra
 
     def _run_s2_each_gate(self, detectors) -> None:
@@ -196,7 +202,7 @@ class ExperimentPipeline:
             return
         original = dict(self.calibration)
         try:
-            for method in th.static:
+            for method in self._static_for("s2"):
                 print(f"  [S2] TTA gated by the {method} threshold")
                 self._fresh_start(adaptive)
                 for d in adaptive:
@@ -205,12 +211,20 @@ class ExperimentPipeline:
                                        test_scores=self.scores[name]["test"], test_labels=self.alignments[name].labels)
                     print(f"  - [{name}] {method} gate tau={tau:.6f}")
                     self.calibration[name] = dataclasses.replace(original[name], gate_tau=tau, gate_replaces_curation=True)
-                results = run_streaming(adaptive, self.views, self.scores, self.train_s, self.alignments,
+                results = run_streaming(adaptive, self.views, self.scores, self.timing, self.alignments,
                                         batch_size=self.stream_batch, tta_manager=self.tta_manager)
                 self._evaluate_results(results, [method])
         finally:
             self.calibration.update(original)
             self._s2_results = None
+
+    def _static_for(self, scenario_name: str) -> list:
+        """The static thresholds a scenario reads. The best-F1 oracle is chosen on the test labels, so it is a ceiling
+        for the frozen detector (S1) only: in S2 it would gate the adaptation with the labels it is evaluated on."""
+        static = list(self.cfg.threshold.static)
+        if Scenario.parse(scenario_name) is Scenario.S1:
+            return static
+        return [m for m in static if m != "best_f1"]
 
     def _run_scenario(self, scenario_name: str, detectors) -> list[CellResult]:
         scenario = Scenario.parse(scenario_name)
@@ -219,7 +233,7 @@ class ExperimentPipeline:
         self._fresh_start(detectors)
 
         if scenario is Scenario.S1:
-            return run_s1_offline(detectors, self.scores, self.train_s, self.infer_ms)
+            return run_s1_offline(detectors, self.scores, self.timing)
 
         if scenario.adapts and not self.cfg.tta.enabled:
             print(f"  [{scenario.name}] tta.enabled is False — skipping, the cell adapts.")
@@ -231,7 +245,7 @@ class ExperimentPipeline:
                 print("  [S2] No DL models available — skipping S2.")
                 return []
             results = self._s2_results = run_streaming(
-                adaptive, views, self.scores, self.train_s, self.alignments,
+                adaptive, views, self.scores, self.timing, self.alignments,
                 batch_size=self.stream_batch,
                 tta_manager=self.tta_manager,
             )
@@ -243,7 +257,7 @@ class ExperimentPipeline:
                 print(f"  [S3] Running dynamic thresholding with method: "
                       f"{dynamic_method.upper()} (no TTA, on S1's stored scores)")
                 results.extend(run_s3_threshold(
-                    detectors, len(views["y_test"]), self.scores, self.train_s, self.infer_ms,
+                    detectors, len(views["y_test"]), self.scores, self.timing,
                     streaming_policies(dynamic_method, detectors, self.scores,
                                        self.cfg.threshold),
                     batch_size=self.stream_batch,
@@ -258,7 +272,7 @@ class ExperimentPipeline:
             if self.cfg.threshold.s4_on_s2_scores and self.cfg.threshold.gate_risk is None:
                 if self._s2_results is None:        # S2 did not run in this process: its stream is run here
                     self._s2_results = run_streaming(
-                        adaptive, views, self.scores, self.train_s, self.alignments,
+                        adaptive, views, self.scores, self.timing, self.alignments,
                         batch_size=self.stream_batch, tta_manager=self.tta_manager)
                 return self._s4_on_s2_scores(self._s2_results, adaptive)
             results = []
@@ -276,7 +290,7 @@ class ExperimentPipeline:
                         dataclasses.replace(self.cfg.threshold, target_fpr=self.cfg.threshold.gate_risk,
                                             peak_fence_k=self.cfg.threshold.peak_fence_gate_k))
                 results.extend(run_streaming(
-                    adaptive, views, self.scores, self.train_s, self.alignments,
+                    adaptive, views, self.scores, self.timing, self.alignments,
                     batch_size=self.stream_batch,
                     tta_manager=self.tta_manager,
                     policies=streaming_policies(dynamic_method, adaptive, self.scores,
@@ -338,7 +352,7 @@ class ExperimentPipeline:
             alignment=alignment, s_train=s_train, s_val=s_val, s_test=s_test,
             score_points=alignment.points(s_test),
             dim_points=alignment.dim_points(result.anomaly_score_dim),
-            train_trace=alignment.train_trace(s_train),
+            val_trace=alignment.train_trace(s_val),
             baseline_points=baseline_points,
         )
 
@@ -350,7 +364,8 @@ class ExperimentPipeline:
         if result.prediction_dyn is not None:
             trace = result.threshold_trace
             yield _Decision(
-                threshold_method="dynamic", threshold_type="Adaptive",
+                threshold_method="dynamic", threshold_type="Dynamic",
+                threshold_label=display_name(split_label(result.label)[2]),
                 threshold_value=float(np.mean(trace)) if trace is not None else 0.0,
                 prediction=alignment.points(result.prediction_dyn).astype(np.int32),
                 audit=False,   # the threshold moved; one value cannot explain it
@@ -360,8 +375,8 @@ class ExperimentPipeline:
 
         for threshold_method in threshold_methods:
             policy = build_policy(threshold_method, self.cfg.threshold)
-            threshold_value = policy.calibrate(
-                scored.s_val, test_scores=scored.score_points, test_labels=alignment.labels
+            threshold_value, calibrate_s = timed(
+                policy.calibrate, scored.s_val, test_scores=scored.score_points, test_labels=alignment.labels
             )
             raw_prediction, _ = policy.predict(scored.s_test)
             prediction = alignment.points(raw_prediction)
@@ -369,27 +384,30 @@ class ExperimentPipeline:
                   f"| anomaly rate {float(np.mean(prediction)):.2%}")
             yield _Decision(
                 threshold_method=policy.name,
-                threshold_type="Oracle" if policy.supervised else "Unsupervised",
+                threshold_type="Oracle" if policy.supervised else "Static",
+                threshold_label=display_name(policy.name),
                 threshold_value=threshold_value, prediction=prediction,
                 target_fpr=policy.target_fpr if isinstance(policy, QuantilePolicy) else None,
+                calibrate_s=calibrate_s,
             )
 
     def _evaluate_and_save(self, result: CellResult, scored: "_Scored",
                            decision: "_Decision") -> None:
         """Print the diagnostics, build the row, record it, and save the artifacts."""
         y_true = scored.alignment.labels
+        scenario, tta, _ = split_label(result.label)
         _print_diagnostics(result.model_name, y_true, decision.prediction, scored.score_points,
                            decision.threshold_value, decision.audit)
         row = self.collector.add(self.evaluator.evaluate(
             result.model_name, y_true, decision.prediction, scored.score_points,
             threshold_value=decision.threshold_value,
-            scenario=result.label,
-            threshold_method=decision.threshold_method,
+            scenario=scenario,
+            tta=tta,
+            threshold_method=decision.threshold_label,
             threshold_type=decision.threshold_type,
             anomaly_score_dim=scored.dim_points,
-            train_s=result.train_s,
-            update_s=result.update_s,
-            infer_ms=result.infer_ms,
+            timing={**result.timing,
+                    "Validation time (s)": result.timing.get("Validation time (s)", 0.0) + decision.calibrate_s},
             anomalies_trained_on=result.anomalies_trained_on,
             update_ratio=result.update_ratio,
             seed=self.cfg.train.seed,
@@ -397,9 +415,9 @@ class ExperimentPipeline:
         ))
         self.artifacts.save(
             result.model_name, result.label.lower(), decision.threshold_method,
-            row["Threshold_Value"], y_true, decision.prediction, scored.score_points,
+            row["Threshold value"], y_true, decision.prediction, scored.score_points,
             dim_score=scored.dim_points,
-            anomaly_score_train=scored.train_trace,
+            anomaly_score_val=scored.val_trace,
             threshold_trace=decision.threshold_trace,
             baseline_score=scored.baseline_points,
         )
@@ -414,20 +432,22 @@ class _Scored:
     s_test: np.ndarray
     score_points: np.ndarray
     dim_points: np.ndarray | None
-    train_trace: np.ndarray
+    val_trace: np.ndarray
     baseline_points: np.ndarray | None = None   # adapting cells only
 
 
 @dataclass(frozen=True)
 class _Decision:
     """One threshold decision to evaluate and save: a row of metrics.csv."""
-    threshold_method: str
+    threshold_method: str   # the artifact folder's name; "dynamic" for a streaming policy
     threshold_type: str
+    threshold_label: str    # the policy as the Threshold column shows it
     threshold_value: float
     prediction: np.ndarray
     audit: bool = True
     threshold_trace: np.ndarray | None = None
     target_fpr: float | None = None   # a quantile row's own level; None = cfg.threshold.target_fpr
+    calibrate_s: float = 0.0          # seconds the static threshold took to calibrate on the validation split
 
 
 def _print_diagnostics(model_name, y_true, prediction, anomaly_score,

@@ -1,5 +1,5 @@
 """
-Info/log utilities carried from the old research pipeline style.
+Info and log utilities.
 """
 
 from __future__ import annotations
@@ -12,11 +12,12 @@ import torch
 class Logger:
     """Tee stdout into a UTF-8 log file. Terminal writes that fail to encode (e.g.
     Windows `cp1252` cannot represent `γ`, `σ`) are degraded with `errors='replace'`
-    rather than raising — the log file always retains the correct characters."""
+    rather than raising — the log file always retains the correct characters. The file is appended to, so a
+    restarted run continues its log."""
 
     def __init__(self, log_file: Path):
         self.terminal = sys.__stdout__
-        self.log = open(log_file, "w", encoding="utf-8", buffering=1)
+        self.log = open(log_file, "a", encoding="utf-8", buffering=1)
 
     def write(self, message: str):
         try:

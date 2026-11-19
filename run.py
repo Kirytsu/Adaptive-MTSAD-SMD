@@ -29,10 +29,11 @@ def main() -> None:
              if args.seeds else [cfg.train.seed])
 
     # Same Logger the per-run logs use, so the header/sweep/summary are tee'd too.
-    RUNS_DIR.mkdir(parents=True, exist_ok=True)
+    group_dir = RUNS_DIR / cfg.run_group          # an empty group is runs/ itself
+    group_dir.mkdir(parents=True, exist_ok=True)
     original_stdout = sys.stdout
     try:
-        sys.stdout = Logger(RUNS_DIR / "run_log.txt")
+        sys.stdout = Logger(group_dir / "run_log.txt")
         print_run_header(args, cfg, seeds)
         print_summary(run_sweep(cfg, seeds))
     finally:

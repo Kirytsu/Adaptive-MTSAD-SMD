@@ -19,7 +19,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests"))
 from test_metrics_against_numpy import ap, auroc, events, omni_pa, prf  # noqa: E402
 sys.path.insert(0, str(ROOT))
-from experiments.run_folder import artifact_name  # noqa: E402
+from experiments.run_folder import read_metrics, row_artifact_name  # noqa: E402
 
 RUNS = ROOT / "runs"
 
@@ -27,9 +27,9 @@ n_rows = mism = 0
 
 for mp in sorted(glob.glob(str(RUNS / "**" / "metrics.csv"), recursive=True)):
     run = pathlib.Path(mp).parent
-    df = pd.read_csv(mp)
+    df = read_metrics(mp)
     for _, r in df.iterrows():
-        d = run / artifact_name(r.Scenario, r.Threshold)
+        d = run / row_artifact_name(r.Scenario, r.TTA, r.Threshold)
         if not (d / "label.npy").exists():
             continue
         y = np.load(d / "label.npy").ravel(); p = np.load(d / "prediction.npy").ravel().astype(int)
@@ -40,11 +40,14 @@ for mp in sorted(glob.glob(str(RUNS / "**" / "metrics.csv"), recursive=True)):
                 "Precision_PA": ppr, "Recall_PA": prc, "F1_PA": pf1, "Avg_Delay": dl,
                 "AUROC": auroc(y, s), "AUPRC": ap(y, s), "Flagged_per_Anomaly": p.sum() / y.sum(),
                 "Test_Normal_FPR": p[y == 0].mean()}
+        # The same checks under the headers of the current rows (`Evaluator.evaluate`); a row has one set or the other.
+        want.update({"F1-score": f1, "Recall PA": prc, "Detection delay (min)": dl, "FPR": p[y == 0].mean(),
+                     "Event recall": er})
         for k, v in want.items():
             if k not in r.index:
                 continue
             n_rows += 1
             got = float(r[k])
-            if not (np.isnan(got) and np.isnan(v)) and abs(got - v) > (6e-3 if k == "Avg_Delay" else 6e-5 + 1e-4 * abs(v)):
+            if not (np.isnan(got) and np.isnan(v)) and abs(got - v) > (6e-3 if k in ("Avg_Delay", "Detection delay (min)") else 6e-5 + 1e-4 * abs(v)):
                 mism += 1; print(f"  {run.relative_to(RUNS)} {d.name} {k}: csv={got:.5f} recomputed={v:.5f}")
 print(f"part 2: {n_rows} values from saved runs, {mism} mismatches")

@@ -31,7 +31,7 @@ class Preprocessor:
         self.pre = pre
         self.scaler = ExperimentScaler(kind=pre.scaler)
         self.feat_scaler = ExperimentScaler(kind=pre.scaler)
-        # A min-max view of the same windows. No detector reads it since 2026-10-13 (USAD moved to the configured scaler);
+        # A min-max view of the same windows. No detector reads it (USAD uses the configured scaler);
         # `scratch/usad_range_check.py` and `scratch/usad_scaling_check.py` still do.
         self.minmax_scaler = ExperimentScaler(kind="minmax")
 

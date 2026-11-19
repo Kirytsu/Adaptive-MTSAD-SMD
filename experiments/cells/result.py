@@ -14,6 +14,7 @@ from typing import Optional
 import numpy as np
 
 
+
 class Scenario(str, Enum):
     S1 = "s1"
     S2 = "s2"
@@ -48,7 +49,8 @@ class CellResult:
 
     `label` is the text the metrics table shows in its Scenario column
     ("S2+M2N2", "S3+DYN_DSPOT", ...). `prediction_dyn` and `threshold_trace` are set only
-    when a streaming policy predicted. Timing travels here, not on the detector.
+    when a streaming policy predicted. Timing travels here, not on the detector: `timing` holds the
+    row's timing columns (`tsad.evaluation.evaluator.TIMING_COLUMNS`) that apply to the cell.
     """
     scenario: Scenario
     label: str
@@ -56,10 +58,44 @@ class CellResult:
     anomaly_score_train: np.ndarray
     anomaly_score_test: np.ndarray
     anomaly_score_dim: Optional[np.ndarray]
-    train_s: float
-    update_s: float
-    infer_ms: float
+    timing: dict
     anomalies_trained_on: float     # share of the stream's anomalous windows the update trained on
     update_ratio: float
     prediction_dyn: Optional[np.ndarray] = None
     threshold_trace: Optional[np.ndarray] = None
+
+
+class StepClock:
+    """Time per timestep over a stream: one reading per batch, `seconds` over the batch's `steps`. The mean is the
+    total over the total steps; the max is the slowest batch's time per timestep."""
+
+    def __init__(self):
+        self.seconds, self.steps, self.per_step = 0.0, 0, []
+
+    def add(self, seconds: float, steps: int) -> None:
+        self.seconds += seconds
+        self.steps += steps
+        if steps:
+            self.per_step.append(seconds / steps)
+
+    @property
+    def mean(self) -> float:
+        return self.seconds / self.steps if self.steps else float("nan")
+
+    @property
+    def max(self) -> float:
+        return max(self.per_step, default=float("nan"))
+
+
+def threshold_timing(base: dict, policy, clock: StepClock) -> dict:
+    """`base` plus the threshold columns of a streaming cell: the policy's time per timestep (in microseconds), its
+    calibration on the validation split added to "Validation time (s)", and, for a recalibrating policy, how many refits
+    it applied and the time spent refitting (refused and skipped attempts included)."""
+    out = {**base,
+           "Validation time (s)": base.get("Validation time (s)", 0.0) + policy.calibrate_s,
+           "Threshold update time (us/timestep)": clock.mean * 1e6,
+           "Threshold update time (us/timestep) max": clock.max * 1e6}
+    if policy.recalibrations is not None:
+        out["Recalibrations"] = policy.recalibrations
+        out["Recalibration time (s)"] = policy.recal_s
+    return out

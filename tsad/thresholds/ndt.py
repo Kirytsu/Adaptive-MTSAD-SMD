@@ -11,7 +11,7 @@ value (`Errors.process_batches`, `ErrorWindow.prune_anoms`) are all ported. Not 
 range (`compare_to_epsilon`'s `sd_e_s > 0.05 * sd_values` check and its siblings,
 `errors.py:338-343`) — this project's `ThresholdPolicy` only ever sees the anomaly score stream, and
 the constants are in the units of one channel's absolute error, not of a squared error averaged
-over many channels; left out on purpose (decided 2026-10-12); and the first-window LSTM-lag
+over many channels; and the first-window LSTM-lag
 warm-up patch, which has no analogue since this project's NDT is never fed raw LSTM prediction error.
 """
 from __future__ import annotations

@@ -2,9 +2,7 @@
 TTA Manager: dispatches per-detector adaptation strategies.
 
 The strategies themselves (M2N2 / CANDI) decide what to learn from and own the
-optimizer. No separate drift detector is needed — the previous ADWIN-based reset
-was actively regressive (it re-seeded the strategy with TRAINING scores on every
-detection, undoing the very adaptation it was trying to protect).
+optimizer. There is no separate drift detector or reset.
 """
 import dataclasses
 from dataclasses import dataclass

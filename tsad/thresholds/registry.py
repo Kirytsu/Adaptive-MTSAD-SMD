@@ -15,7 +15,7 @@ from .base import (  # noqa: F401  (quantile_name and is_quantile_name are re-ex
     quantile_name,
 )
 from .dspot import DspotPolicy
-from .dspot_recal import DspotRecalPolicy
+from .rdspot import RDspotPolicy
 from .fence import PeakFencePolicy
 from .ndt import NdtPolicy
 from .oracle import OraclePolicy
@@ -26,7 +26,7 @@ POLICIES: dict[str, type[ThresholdPolicy]] = {
     "pot": PotPolicy,
     "best_f1": OraclePolicy,
     "dspot": DspotPolicy,
-    "dspot_recal": DspotRecalPolicy,
+    "rdspot": RDspotPolicy,
     "peak_fence": PeakFencePolicy,
     "ndt": NdtPolicy,
 }
@@ -38,8 +38,7 @@ def build_policy(name: str, cfg: ThresholdConfig) -> ThresholdPolicy:
 
     implied = parse_quantile_name(key)
     if implied is not None:
-        # an explicit "qNN" entry is its own level (one run holds q95 and q99 beside POT, as the
-        # 2026-09-21 archive does); POT, DSPOT and the gate stay at cfg.target_fpr
+        # an explicit "qNN" entry is its own level (one run holds q95 and q99 beside POT); POT, DSPOT and the gate stay at cfg.target_fpr
         return QuantilePolicy(cfg, target_fpr=round(1.0 - implied / 100, 9))
 
     if key not in POLICIES:

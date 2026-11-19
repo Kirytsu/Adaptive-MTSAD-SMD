@@ -5,6 +5,11 @@ from pathlib import Path
 
 import pandas as pd
 
+from experiments.run_folder import read_metrics
+
+
+INT_COLUMNS = ["TP", "FP", "FN", "TN", "TTA updates", "Recalibrations"]
+
 
 class ResultCollector:
     def __init__(self, dataset: str, machine: str, metrics_file: Path):
@@ -27,18 +32,18 @@ class ResultCollector:
 
         model = row.get("Model", "?")
         scenario = row.get("Scenario", "?")
+        tta = f"+{row['TTA']}" if row.get("TTA", "None") != "None" else ""
         th_name = row.get("Threshold", "?")
-        f1 = row.get("F1", 0.0)
-        f1_pa = row.get("F1_PA", 0.0)
+        f1 = row.get("F1-score", 0.0)
+        composite = row.get("Composite F-score", 0.0)
         auprc = row.get("AUPRC", 0.0) or 0.0
-        th_val = row.get("Threshold_Value", 0.0)
-        trained_on = row.get("Anomalies_Trained_On", 0.0) or 0.0
-        update_ratio = row.get("Update_Ratio", 0.0) or 0.0
-        sep_gap = row.get("Sep_Gap", float("nan"))
+        th_val = row.get("Threshold value", 0.0)
+        trained_on = row.get("Anomaly contamination", 0.0) or 0.0
+        update_ratio = row.get("Update ratio", 0.0) or 0.0
         print(
-            f"  - [{model}][{scenario}][{th_name}] "
-            f"F1={f1:.4f} (PA={f1_pa:.4f}) | AUPRC={auprc:.4f} | Thr={th_val:.4f} "
-            f"| AnomTrained={trained_on:.2%} | UpdRatio={update_ratio:.2%} | Sep={sep_gap:.2f}"
+            f"  - [{model}][{scenario}{tta} | {th_name}] "
+            f"F1={f1:.4f} | Composite F-score={composite:.4f} | AUPRC={auprc:.4f} | Threshold={th_val:.4f} "
+            f"| Anomaly contamination={trained_on:.2%} | Update ratio={update_ratio:.2%}"
         )
         return row
 
@@ -51,9 +56,12 @@ class ResultCollector:
         new = pd.DataFrame(self.rows)
         df = new
         if self.metrics_file.exists():
-            old = pd.read_csv(self.metrics_file)
-            key = ["Scenario", "Threshold", "Model", "Seed"]
+            old = read_metrics(self.metrics_file)
+            key = ["Scenario", "TTA", "Threshold", "Model", "Seed"]
             replaced = old[key].astype(str).apply("|".join, axis=1).isin(new[key].astype(str).apply("|".join, axis=1))
             df = pd.concat([old[~replaced], new], ignore_index=True)
+        for col in INT_COLUMNS:
+            if col in df:
+                df[col] = df[col].round().astype("Int64")   # a count is written as 2, not 2.0; a cell that has none stays empty
         df.to_csv(self.metrics_file, index=False)
         return df

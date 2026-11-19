@@ -10,13 +10,15 @@ with |.| the Euclidean distance between two minutes, over all pairs (self pairs 
 A day's novelty is its distance to the nearest train day. A train day gets the same score against the other train days,
 leaving out itself and its neighbouring days (daily means of neighbouring days correlate, so they would make train look
 tighter than it is). A test day is novel when its score exceeds every train day's: for n train days that happens by
-chance with probability 1/(n+1). A machine is shifted when more test days are novel than that rate explains (one-sided
-binomial test). The claim is about the two periods: the test contains behaviour the train period does not."""
+chance with probability 1/(n+1). The claim is about the two periods: the test contains behaviour the train period does
+not. Novel days are counted, not tested: a machine's shift is decided on the detector's score (`score_shift`), and the
+novel days only say whether the input changed (`shift_class`)."""
 from __future__ import annotations
 
 import numpy as np
 from scipy.spatial.distance import cdist
-from scipy.stats import binomtest
+
+from tsad.thresholds.rdspot import normal_peak
 
 DAY = 1440   # SMD records one row per minute
 MIN_KEPT = 0.5   # a test day that keeps less than this share of its rows after the anomalies go is left out
@@ -48,15 +50,6 @@ def novelty(m, n_train, gap):
     return train.min(axis=1), m[n_train:, :n_train].min(axis=1)
 
 
-def novel_p(novel, n_test, n_train):
-    """One-sided binomial p-value of `novel` shifted test days, each shifted by chance with probability 1/(n_train + 1)."""
-    return binomtest(novel, n_test, 1 / (n_train + 1), alternative="greater").pvalue
-
-
-def verdict(p):
-    return "shifted" if p < 0.05 else "borderline" if p < 0.10 else "not shifted"
-
-
 def day_means(sets, n_features):
     """The mean of every feature on each day, as a feature-by-day array (NaN for a day with no rows left)."""
     return np.array([s.mean(0) if len(s) else np.full(n_features, np.nan) for s in sets]).T
@@ -66,8 +59,8 @@ def screen_periods(fit, val, test, label, day=DAY):
     """The screen against the period a model is fit on. `fit` is the reference; validation and test days are each
     scored against the fit days, so a shift that already starts in the validation tail is seen (the screen above folds
     that tail into train). Features are standardised by the fit mean and standard deviation. Returns per period the
-    day scores and shifted flags, the band (largest fit-to-fit score, neighbours left out), the binomial p-values, and
-    the feature-by-day grid of daily means (fit, validation, test days) for a heatmap."""
+    day scores and shifted flags, the band (largest fit-to-fit score, neighbours left out, far-out fit days dropped), and the
+    feature-by-day grid of daily means (fit, validation, test days) for a heatmap."""
     mu, sd = fit.mean(0), fit.std(0)
     ok = sd > 0
     # The heatmap shows every feature: one constant in fit is shown as its sign of change (+-1e6, i.e. off the colour
@@ -83,7 +76,9 @@ def screen_periods(fit, val, test, label, day=DAY):
     t_days = [d for d, u in zip(t_all, shown) if u]
     m = energy_matrix(f_days + v_days + t_days)
     s_fit, s_rest = novelty(m, len(f_days), gap=1)
-    band = s_fit.max()
+    # the largest fit-to-fit score once fit days far out of the others (median + 3 x MAD) are dropped: a short regime
+    # of unusual fit days would otherwise set the band alone
+    band = normal_peak(s_fit)
     s_val, s_test = s_rest[:len(v_days)], s_rest[len(v_days):]
     test_scores = np.full(len(t_all), np.nan)
     test_scores[np.flatnonzero(shown)] = s_test
@@ -97,20 +92,33 @@ def screen_periods(fit, val, test, label, day=DAY):
     for name, s in (("val", s_val), ("test", s_test)):
         novel = int((s > band).sum())
         out[f"{name}_novel"], out[f"{name}_days"] = novel, len(s)
-        out[f"{name}_p"] = novel_p(novel, len(s), len(f_days))
-        out[f"{name}_verdict"] = verdict(out[f"{name}_p"])
     return out
 
 
-SCORE_BAND = (5, 95)        # a day's median score outside the validation q5..q95 is a shifted day (this project's rule)
-SCORE_SHARE = 0.25          # and a quarter of the days shifted makes the machine's score shifted (4 of 16, as above)
+SCORE_BAND = (5, 95)        # a day's median score outside the validation q5..q95 is an out-of-band day
+SHIFT_RUN = 3               # consecutive days that make the score, or the input, shifted: a run rule as on a control chart.
+                            # This project's choice, the length of the validation period in days
+
+
+def runs(flags):
+    """(start, end) of every run of True in `flags`."""
+    out, start = [], None
+    for i, f in enumerate(list(flags) + [False]):
+        if f and start is None:
+            start = i
+        elif not f and start is not None:
+            out.append((start, i))
+            start = None
+    return out
 
 
 def score_shift(val, test, label, day=DAY):
     """Does a detector's score on normal test windows leave where its validation scores sit? Test windows labelled
-    anomalous are dropped; the rest is cut into days, a day keeping under half its windows is left out. Returns per
-    period the daily quartiles of the score, the validation band, the shifted flags and the machine verdict. The band
-    and the share are this project's choices, not taken from a reference."""
+    anomalous are dropped; the rest is cut into days, a day keeping under half its windows is left out and is skipped
+    (removed from the sequence, neither in nor out of band). A day is out of band when its median score is outside the
+    validation q5..q95 band. The score is shifted when `SHIFT_RUN` or more used days in a row are out of band, either
+    direction. Returns per period the daily quartiles of the score, the band, the out-of-band flags, `persistent` (the
+    days in qualifying runs), the longest run and the machine verdict."""
     lo, hi = np.percentile(val, SCORE_BAND)
     label = np.asarray(label)
     v_days, _ = days(np.asarray(val)[:, None], day)
@@ -123,14 +131,42 @@ def score_shift(val, test, label, day=DAY):
     anomaly_max = np.array([d.max() if len(d) else np.nan for d in anom])
     med = q_test[:, 2]
     up, down = med > hi, med < lo
-    used = int(np.isfinite(med).sum())
-    share = (up | down).sum() / used
+    used = np.flatnonzero(np.isfinite(med))
+    out = (up | down)[used]
+    found = [(a, b) for a, b in runs(out) if b - a >= SHIFT_RUN]
+    persistent = np.zeros(len(med), bool)
+    for a, b in found:
+        persistent[used[a:b]] = True
+    ups, downs = (up & persistent).any(), (down & persistent).any()
     return dict(val_percentiles=q_val, test_percentiles=q_test, anomaly_max=anomaly_max,
                 band=(float(lo), float(hi)), up=up, down=down,
-                shifted=up | down, days=used, novel=int((up | down).sum()), share=float(share),
-                verdict="shifted" if share >= SCORE_SHARE else "not shifted",
-                direction="up" if up.any() and not down.any() else "down" if down.any() and not up.any()
-                else "both" if up.any() else "-")
+                shifted=up | down, days=len(used), novel=int(out.sum()), share=float(out.mean()) if len(used) else 0.0,
+                persistent=persistent, longest_run=max([b - a for a, b in runs(out)], default=0),
+                verdict="shifted" if found else "not shifted",
+                direction="both" if ups and downs else "up" if ups else "down" if downs else "-")
+
+
+def input_shift(raw) -> bool:
+    """The input is shifted when `SHIFT_RUN` or more days in a row are novel against the fit days (`screen_periods`):
+    validation days, then test days, with left-out test days skipped. Same run rule as the score."""
+    seq = np.r_[raw["val_scores"], raw["test_scores"]]
+    return any(b - a >= SHIFT_RUN for a, b in runs(seq[np.isfinite(seq)] > raw["band"]))
+
+
+SHIFT_CLASSES = ("Input + score shift", "Score shift", "Input shift", "–")
+
+
+def verdict(input_shifted: bool, score_shifted: bool) -> str:
+    """Which of the two moved: the raw input (against the fit days), the score (against its validation band), both, or
+    neither ("–")."""
+    if input_shifted:
+        return "Input + score shift" if score_shifted else "Input shift"
+    return "Score shift" if score_shifted else "–"
+
+
+def shift_class(score, input_shifted: bool) -> str:
+    """The verdict for one machine and model."""
+    return verdict(input_shifted, score["verdict"] == "shifted")
 
 
 def screen(train, test, label, day=DAY):
@@ -153,14 +189,13 @@ def screen(train, test, label, day=DAY):
     s0_tr, _ = novelty(m, len(tr), gap=0)
     shifted = s_te > s_tr.max()
     novel, novel0 = int(shifted.sum()), int((s_te > s0_tr.max()).sum())
-    p = novel_p(novel, len(te), len(tr))
     status = np.r_[np.zeros(len(tr)), np.full(len(te_all), np.nan)]
     status[len(tr) + np.flatnonzero(shown)] = 1 + shifted
     grid = np.hstack([day_means(tr, train.shape[1]), day_means(te_all, train.shape[1])])
     grid[:, len(tr) + np.flatnonzero(~shown)] = np.nan
     order = np.argsort(-abs(test[normal].mean(0)))
     return dict(n_train=len(tr), n_test=len(te), excluded=len(te_all) - len(te), anomaly_share=float(np.mean(label)),
-                novel=novel, share=novel / len(te), ratio=float(np.median(s_te / s_tr.max())), p=p, verdict=verdict(p),
-                novel_no_gap=novel0, p_no_gap=novel_p(novel0, len(te), len(tr)), band=float(s_tr.max()),
+                novel=novel, share=novel / len(te), ratio=float(np.median(s_te / s_tr.max())),
+                novel_no_gap=novel0, band=float(s_tr.max()),
                 band_no_gap=float(s0_tr.max()), train_scores=s_tr, test_scores=s_te, grid=grid[order],
                 features=np.flatnonzero(ok)[order], n_features=len(ok), status=status)

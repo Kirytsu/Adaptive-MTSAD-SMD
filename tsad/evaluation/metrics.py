@@ -33,44 +33,30 @@ def get_anomaly_segments(y_true: np.ndarray) -> list[tuple[int, int]]:
 
 
 def event_metrics(y_true: np.ndarray, prediction: np.ndarray) -> dict:
-    """Per-segment recall, and detection delay in timesteps from the segment's start.
+    """Per-segment recall, and detection delay from the segment's start.
 
-    The delay is measured on the raw prediction and averaged over the segments that were
-    detected at all; a missed segment is a miss, counted by `Event_Recall`, and scoring it
-    as a maximal delay is what made the delay a restatement of the miss rate. With nothing
-    detected there is no delay to report, so it is NaN rather than a number.
+    The delay is measured on the raw prediction, in timesteps and as a share of the segment's
+    length, and averaged over the segments that were detected at all; a missed segment is a
+    miss, counted by `Event_Recall`, and scoring it as a maximal delay is what made the delay a
+    restatement of the miss rate. With nothing detected there is no delay to report, so it is
+    NaN rather than a number.
     """
     segments = get_anomaly_segments(y_true)
     if not segments:
-        return {"Event_Recall": 1.0, "Avg_Delay": float("nan")}
+        return {"Event_Recall": 1.0, "Avg_Delay": float("nan"), "Relative_Delay": float("nan")}
 
-    delays = []
+    delays, relative = [], []
     for start, end in segments:
         hits = np.flatnonzero(np.asarray(prediction[start:end]) == 1)
         if len(hits):
             delays.append(int(hits[0]))
+            relative.append(int(hits[0]) / (end - start))
 
     return {
         "Event_Recall": len(delays) / len(segments),
         "Avg_Delay": float(np.mean(delays)) if delays else float("nan"),
+        "Relative_Delay": float(np.mean(relative)) if relative else float("nan"),
     }
-
-
-def separation(y_true: np.ndarray, anomaly_score: np.ndarray) -> float:
-    """How far the anomalous scores sit above the normal ones, in robust deviations.
-
-    `(median_anomaly - median_normal) / (1.4826 * MAD_normal)`. The previous ratio of
-    medians was undefined for signed scores — it flips sign or explodes when the normal
-    median is near zero — while a standardised gap is shift-invariant and finite.
-    """
-    y_true = np.asarray(y_true)
-    scores = np.asarray(anomaly_score, dtype=np.float64)
-    normal, anomalous = scores[y_true == 0], scores[y_true == 1]
-    if len(normal) == 0 or len(anomalous) == 0:
-        return float("nan")
-    median = float(np.median(normal))
-    mad = float(np.median(np.abs(normal - median)))
-    return (float(np.median(anomalous)) - median) / (1.4826 * mad + 1e-12)
 
 
 def confusion_masks(y_true: np.ndarray, prediction: np.ndarray) -> dict:
@@ -104,28 +90,26 @@ def classification_metrics(y_true: np.ndarray, prediction: np.ndarray) -> dict:
         y_true, prediction, average="binary", zero_division=0
     )
     pa_pred = point_adjustment(y_true, prediction)
-    pa_precision, pa_recall, pa_f1, _ = precision_recall_fscore_support(
+    _, pa_recall, _, _ = precision_recall_fscore_support(
         y_true, pa_pred, average="binary", zero_division=0
     )
     # On the raw prediction: point adjustment fills every segment from its first hit, so
     # a delay measured on it is zero by construction.
     event = event_metrics(y_true, prediction)
-    # Point-wise precision with a segment-aware recall: point adjustment inflates precision, not recall.
-    # F1_c is Garg et al.'s composite F-score (IEEE TNNLS 2021, arXiv 2109.11428, Eq. 5): recall over events.
-    # F1_c_PA pairs the same precision with Recall_PA, recall over the points of the segments caught.
+    # The composite F-score (`F1_c_PA`): point-wise precision with a segment-aware recall, since point adjustment
+    # inflates precision, not recall. Garg et al. (IEEE TNNLS 2021, arXiv 2109.11428, Eq. 5) pair precision with
+    # recall over events; this pairs it with Recall_PA, recall over the points of the segments caught.
     hmean = lambda p, r: 2 * p * r / (p + r) if p + r > 0 else 0.0
 
     return {
         "Precision": float(precision),
         "Recall": float(recall),
         "F1": float(f1),
-        "Precision_PA": float(pa_precision),
         "Recall_PA": float(pa_recall),
-        "F1_PA": float(pa_f1),
         "Event_Recall": event["Event_Recall"],
-        "F1_c": float(hmean(precision, event["Event_Recall"])),
         "F1_c_PA": float(hmean(precision, pa_recall)),
         "Avg_Delay": event["Avg_Delay"],
+        "Relative_Delay": event["Relative_Delay"],
         "PA_Prediction": pa_pred,
         **confusion_counts(y_true, prediction),
     }
@@ -146,25 +130,11 @@ def ranking_metrics(y_true: np.ndarray, anomaly_score: np.ndarray) -> dict:
     }
 
 
-def debug_metrics(
-    y_true: np.ndarray,
-    prediction: np.ndarray,
-    anomaly_score: np.ndarray,
-    anomalies_trained_on: float = 0.0,
-    update_ratio: float = 0.0,
-) -> dict:
-    """Diagnostics that explain a row without being part of the claim. The two shares that depend on the labels are taken per
-    true anomaly, not per test window: anomalies are a few percent of the stream, so a share of all windows hides them."""
-    y_true = np.asarray(y_true).astype(np.int32)
-    prediction = np.asarray(prediction).astype(np.int32)
-    anomaly_score = np.asarray(anomaly_score, dtype=np.float32)
-
+def debug_metrics(anomalies_trained_on: float = 0.0, update_ratio: float = 0.0) -> dict:
+    """Diagnostics that explain a row without being part of the claim."""
     return {
-        "Sep_Gap": separation(y_true, anomaly_score),
         # Share of the stream's anomalous windows the adaptation trained on (0 when nothing adapts).
         "Anomalies_Trained_On": float(anomalies_trained_on),
         # Share of all stream windows the adaptation trained on.
         "Update_Ratio": float(update_ratio),
-        # Windows the threshold flagged per true anomalous window: 1 flags as many as there are anomalies, above 1 over-alarms.
-        "Flagged_per_Anomaly": float(prediction.sum() / y_true.sum()) if y_true.sum() else float("nan"),
     }

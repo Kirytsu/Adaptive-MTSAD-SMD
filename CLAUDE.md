@@ -10,9 +10,9 @@ the parameters and their sources; do not duplicate it here.
 
 1. **`reference/`** — M2N2, CANDI, OmniAnomaly and telemanom, vendored read-only. The source of truth
    for every protocol question. Never edit; cite by file and line.
-2. **The knowledge vault**, `~/Documents/KnowledgeVault/research/Dynamic AD/` — decisions
-   with their rationale, the upstream parameter audit, the restructure plan, and tickets.
-   Check it before proposing a design change; most have already been settled there.
+2. **The knowledge vault**, `~/Documents/KnowledgeVault/research/Dynamic AD/` — design notes
+   with their rationale, the upstream parameter audit, and the restructure plan.
+   Check it before proposing a design change.
 3. **`README.md`** — the only Markdown in this repo. If something contradicts it, one of
    the two is wrong; find out which before writing code.
 
@@ -69,16 +69,14 @@ the same config. Each run is placed by the pipeline under `runs/repro_candi/<gro
 (`ExperimentConfig.run_group`), never in the thesis cells' paths. Check the pretrained backbone (S1)
 before adaptation (S2): a miss at S1 carries into S2. AUROC and AUPRC decide; F1 is reported.
 `alpha` is a percentile of the validation scores, not an anomaly ratio. The paper's numbers
-and the decision are in the vault (`notes/candi-paper-smd-numbers-2026-10-11`,
-`decisions/2026-09-23-reproduction-checks-verify-the-ports`). M2N2 as CANDI ran it is `TTAConfig(protocol="candi")`, run as a lr x gamma grid because the paper
+are in the vault note on the CANDI paper's SMD numbers. M2N2 as CANDI ran it is `TTAConfig(protocol="candi")`, run as a lr x gamma grid because the paper
 does not name the winners.
 
 ## Current state
 
-The restructure is done: the plan, its workstreams and their verification steps are in the
-vault under `plan/` and `tickets/`. The reference audit of 2026-10-10 and its fixes are on the
-wayfinder map `wayfinder/Fix the reference-audit divergences` in the same place (branch
-`fix/audit-divergences`); its open tickets list what is left. Two things worth knowing before
+The restructure is done. The reference audit and its fixes are on the
+wayfinder map `wayfinder/Fix the reference-audit divergences` in the vault (branch
+`fix/audit-divergences`); its open items list what is left. Two things worth knowing before
 touching code:
 
 - The layout is a `tsad/` library and an `experiments/` package, with a one-way dependency
@@ -86,4 +84,4 @@ touching code:
   through `tsad/detectors/registry.py`. `run.py` is a thin entry point; argument parsing,
   preset/override resolution and the sweep loop live in `experiments/`.
 - Some modules still diverge from their references on purpose or are not yet fixed, and
-  the divergences are on the wayfinder map. Do not "fix" one from memory — read the ticket first.
+  the divergences are on the wayfinder map. Do not "fix" one from memory — read its map entry first.

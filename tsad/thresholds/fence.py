@@ -1,6 +1,6 @@
 """The threshold as a second detector on the score stream: Tukey's far-out fence of the recent hourly peaks.
 
-This project's own method (the user, 2026-10-31), a candidate beside `dspot_recal`. A typical hour's peak is normal, and a
+This project's own method, a candidate beside `rdspot`. A typical hour's peak is normal, and a
 score far above it is an anomaly: the threshold is Q3 + 3 x IQR (Tukey 1977) of the highest score of each of the last
 `peak_fence_days` days' hours, validation's first, recomputed at every completed hour. Quartiles ignore a few huge
 peaks, so an anomaly does not move it; a quiet day does not pull it down; a lasting shift enters as it fills the memory.
@@ -23,7 +23,7 @@ class PeakFencePolicy(ThresholdPolicy):
 
     def __init__(self, cfg: ThresholdConfig):
         super().__init__(cfg)
-        self.hour = int(cfg.dspot_recal_hour)
+        self.hour = int(cfg.rdspot_hour)
         self.k = float(cfg.peak_fence_k)
         self._peaks: deque[float] = deque(maxlen=int(cfg.peak_fence_days) * int(cfg.dspot_depth) // self.hour)
         self._top = float("-inf")

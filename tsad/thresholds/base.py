@@ -47,6 +47,15 @@ def is_quantile_name(name: str) -> bool:
     return parse_quantile_name(name) is not None
 
 
+_DISPLAY_NAMES = {"pot": "POT", "best_f1": "Best F1", "dspot": "DSPOT", "rdspot": "R-DSPOT",
+                  "dspot_recal": "R-DSPOT", "peak_fence": "Peak fence", "ndt": "NDT"}   # dspot_recal: the name in older saved runs
+
+
+def display_name(name: str) -> str:
+    """A policy's name as the threshold column and the log print it: "rdspot" -> "R-DSPOT", "q95" stays "q95"."""
+    return _DISPLAY_NAMES.get(str(name).strip().lower(), str(name))
+
+
 def quantile_threshold(scores, target_fpr: float, method: str = "higher") -> float:
     """The (1 - target_fpr) quantile of `scores`. `higher` keeps the admitted rate at or
     below the target: a lower-interpolated quantile can sit below a calibration score and
@@ -68,6 +77,11 @@ class ThresholdPolicy:
     supervised = False
     # True when the threshold moves during the stream.
     streaming = False
+    # Timing, measured by the caller (`experiments/policies.py`) and the recalibrating policy: seconds spent
+    # calibrating on the validation split, and, for a policy that refits itself, the refit seconds and count (None: it does not).
+    calibrate_s = 0.0
+    recal_s = 0.0
+    recalibrations = None
 
     def __init__(self, cfg: ThresholdConfig):
         self.cfg = cfg

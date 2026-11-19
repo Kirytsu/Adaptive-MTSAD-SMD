@@ -1,14 +1,13 @@
 def print_results_table(df):
     """Prints a formatted table of experiment results — one row per (machine, seed,
-    scenario, model, threshold). Anomalies trained on/update ratio/flags per anomaly/separation are the
-    diagnostics that explain a row without being part of the claim
-    (`tsad/evaluation/metrics.py`'s `debug_metrics`), not just something in the CSV."""
+    scenario, model, threshold). Anomaly contamination and update ratio are the diagnostics that explain a row
+    without being part of the claim (`tsad/evaluation/metrics.py`'s `debug_metrics`), not just something in the CSV."""
     if df.empty:
         print("No results to display.")
         return
-    cols = ["Scenario", "Model", "Threshold_Type", "Threshold", "Seed", "F1", "F1_PA",
-            "Avg_Delay", "AUPRC", "AUROC", "Anomalies_Trained_On",
-            "Update_Ratio", "Flagged_per_Anomaly", "Sep_Gap", "Dataset", "Machine"]
+    cols = ["Scenario", "TTA", "Model", "Threshold type", "Threshold", "Seed", "F1-score", "Composite F-score",
+            "Detection delay (min)", "AUPRC", "AUROC", "Anomaly contamination",
+            "Update ratio", "Dataset", "Machine"]
     present = [c for c in cols if c in df.columns]
     display_df = df[present] if present else df
     try:
@@ -26,7 +25,7 @@ def print_aggregate_tables(df):
     titles = {
         "simple": "SIMPLE (every machine/seed row is one sample)",
         "macro": "MACRO (every machine counts once, averaged over its own seeds first)",
-        "micro": "MICRO (pooled confusion counts; F1_PA and AUROC/AUPRC have no micro form)",
+        "micro": "MICRO (pooled confusion counts; the composite F-score and AUROC/AUPRC have no micro form)",
     }
     for key, title in titles.items():
         table = aggregated[key]

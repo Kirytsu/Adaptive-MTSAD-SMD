@@ -12,6 +12,8 @@ from typing import Dict, Optional, Tuple
 
 import numpy as np
 
+from tsad.utils.timing import sync
+
 
 @dataclass
 class TTAUpdateResult:
@@ -88,11 +90,13 @@ class TTAStrategy(abc.ABC):
                 total_count=total, update_mask=mask,
             )
 
+        sync()
         t0 = time.perf_counter()
         optimizer = self.optimizer_for(detector)
         optimizer.clip_norm = self.grad_clip if self.grad_clip is not None else None
         detector.update(x_batch, mask, optimizer=optimizer)
 
+        sync()
         elapsed = time.perf_counter() - t0
 
         return TTAUpdateResult(

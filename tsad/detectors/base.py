@@ -32,8 +32,7 @@ class ScoreResolution(str, Enum):
 class ScoreResult(NamedTuple):
     """What a detector reports for a batch of windows.
 
-    Unpacks as `scores, dim_scores`, so callers written against the old two-tuple keep
-    working while reading `.scores` stays explicit.
+    Unpacks as `scores, dim_scores`; `.scores` and `.dim_scores` read the same fields.
     """
     scores: np.ndarray
     dim_scores: Optional[np.ndarray]
@@ -55,7 +54,7 @@ class EarlyStopping:
     An epoch improves when its loss is below the best by more than `min_delta`; the run
     stops after `patience` epochs in a row that do not. Matches TSB-AD's
     `EarlyStoppingTorch` (`reference/CANDI/TSB-AD/TSB_AD/utils/torch_utility.py:29-44`),
-    except that the best weights are restored (the decided rule).
+    except that the best weights are restored (the rule).
     """
 
     def __init__(self, patience: int, min_delta: float):

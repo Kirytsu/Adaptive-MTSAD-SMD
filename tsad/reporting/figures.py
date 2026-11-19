@@ -4,9 +4,10 @@ import matplotlib.pyplot as plt
 import numpy as np
 from sklearn.metrics import precision_recall_curve, roc_curve
 
-from tsad.evaluation.metrics import confusion_counts, confusion_masks, get_anomaly_segments, ranking_metrics
+from tsad.evaluation.metrics import (confusion_counts, confusion_masks, get_anomaly_segments, point_adjustment,
+                                     ranking_metrics)
 
-TRAIN_TAIL_DIVISOR = 10   # the timeline shows the last n_test / 10 train scores
+VAL_TAIL_DIVISOR = 10   # the timeline shows the last n_test / 10 validation scores
 
 def _set_title(plt_obj, base_title, meta):
     """Internal helper to add consistent metadata to plot titles without overlapping."""
@@ -16,54 +17,112 @@ def _set_title(plt_obj, base_title, meta):
     else:
         plt_obj.title(base_title, fontsize=11, pad=10)
 
-SYMLOG_RATIO = 30        # top-of-axis / 90th-percentile score above which the axis is symlog
 Y_TOP_QUANTILE = 0.997   # the y-axis ends just above this score quantile, not at the maximum
+
+
+_DYN_NAMES = {"RDSPOT": "R-DSPOT", "DSPOT_RECAL": "R-DSPOT"}   # DSPOT_RECAL: label in older saved runs
 
 
 def scenario_name(label):
     """The scenario in words for a figure title, from the cell's label: "S1" ->
-    "Baseline", "S2+M2N2" -> "TTA (M2N2)", "S3+DYN_NDT" -> "Dynamic Threshold (NDT)",
-    "S4-GATE+DYN_NDT+M2N2" -> "TTA (M2N2) + Dynamic Threshold (NDT)". Case-insensitive
+    "Baseline", "S2+M2N2" -> "TTA (M2N2)", "S3+DYN_RDSPOT" -> "Dynamic Threshold (R-DSPOT)",
+    "S4+DYN_RDSPOT+M2N2" -> "TTA (M2N2) + Dynamic Threshold (R-DSPOT)". Case-insensitive
     (artifact folders carry the lower-cased label); an unknown label is returned as is."""
     base, *parts = str(label).upper().split("+")
     tta = next((p for p in parts if not p.startswith("DYN_")), "")
     dyn = next((p[len("DYN_"):] for p in parts if p.startswith("DYN_")), "")
+    dyn = _DYN_NAMES.get(dyn, dyn)
     return {
         "S1": "Baseline",
         "S2": f"TTA ({tta})",
         "S3": f"Dynamic Threshold ({dyn})",
+        "S4": f"TTA ({tta}) + Dynamic Threshold ({dyn})",
         "S4-GATE": f"TTA ({tta}) + Dynamic Threshold ({dyn})",
     }.get(base, str(label))
 
 
+THRESHOLD_NAMES = {"pot": "POT", "q95": "q95", "best_f1": "Best F1"}
+
+
+def policy_name(meta):
+    """The threshold policy of a cell for a legend or title: the streaming one from the scenario label
+    ("S3+DYN_RDSPOT" -> "R-DSPOT"), else the static one from `threshold_name` (q95, POT, Best F1), else ""."""
+    _, *parts = str(meta.get("scenario", "")).upper().split("+")
+    dyn = next((p[len("DYN_"):] for p in parts if p.startswith("DYN_")), "")
+    if dyn:
+        return _DYN_NAMES.get(dyn, dyn)
+    name = str(meta.get("threshold_name") or "")
+    return THRESHOLD_NAMES.get(name.lower(), name) if name.lower() != "dynamic" else ""
+
+
 def run_title(meta):
-    """The first title line of every figure: dataset and machine | model | scenario."""
-    where = f"SMD machine {meta['machine']}" if meta.get("machine") else ""
-    return " | ".join(x for x in (where, meta.get("model", ""),
-                                  scenario_name(meta["scenario"]) if meta.get("scenario") else "") if x)
+    """The detail line under every figure title, parts left out when they do not apply:
+    "MLP | Mesin 1-1 | CANDI | DSPOT" = model | machine | TTA method | threshold."""
+    _, *parts = str(meta.get("scenario", "")).upper().split("+")
+    tta = next((p for p in parts if not p.startswith("DYN_")), "")
+    return " | ".join(x for x in (str(meta.get("model", "")), f"Mesin {meta['machine']}" if meta.get("machine") else "",
+                                  tta, policy_name(meta)) if x)
 
 
-def plot_score_timeline(score_train, score_test, label_test, threshold, meta=None,
+def set_head(fig, title, detail="", extra=""):
+    """The one title layout of every figure: a bold title, the detail line under it and, when given, a third
+    line, the two smaller and centred. The room is reserved from the layout's top edge."""
+    h = fig.get_figheight()
+    fig.suptitle(title, fontsize=13, fontweight="bold", y=1 - 0.08 / h, va="top")
+    lines = [x for x in (detail, extra) if x]
+    for k, text in enumerate(lines):
+        fig.text(0.5, 1 - (0.38 + 0.24 * k) / h, text, fontsize=10, ha="center", va="top")
+    fig.get_layout_engine().set(rect=(0, 0, 1, 1 - (0.5 + 0.24 * len(lines)) / h))
+
+
+LEGEND_ORDER = ["Segmen Anomali", "Akhir Validasi", "q95", "POT", "Best F1", "DSPOT", "R-DSPOT", "Threshold",
+                "Skor pengujian (tanpa adaptasi)", "Skor pengujian (dengan adaptasi)",
+                "True Positive", "False Positive", "False Negative"]
+
+
+def _finish_timeline(ax, fig, val, top, bottom, n_val, n_test, title, detail, extra="", handles=None):
+    """Shared axis, labels, title and legend of the timeline figures: `title`, the run's `detail` line and an optional
+    `extra` line (see `set_head`). `handles`, when given, fixes the legend order: matplotlib fills the three
+    columns top to bottom, so it is read column by column."""
+    ax.set_xlim(0, n_val + n_test)
+    # Reconstruction errors are heavy-tailed, so the axis is always symlog: linear below the
+    # 90th percentile of the validation scores, logarithmic above it.
+    ref = val if len(val) else np.zeros(1)
+    ax.set_yscale('symlog', linthresh=max(float(np.quantile(ref, 0.9)), 1e-12), linscale=2)
+    ax.set_ylim(bottom, top)
+    ax.set_xlabel("Timestep", fontsize=11)
+    ax.set_ylabel("Skor anomali (log scale)", fontsize=11)
+    ax.tick_params(labelsize=10)
+    set_head(fig, title, detail, extra)
+    # The legend sits below the axes, in three columns, so it never covers the scores.
+    if handles is None:   # markings first, then the scores, then the outcomes: three to a column
+        found = dict(zip(*reversed(ax.get_legend_handles_labels())))
+        handles = [found[k] for k in LEGEND_ORDER if k in found] + [h for k, h in found.items() if k not in LEGEND_ORDER]
+    legend = ax.legend(handles=handles, loc='upper center', bbox_to_anchor=(0.5, -0.13),
+                       ncols=max(1, -(-len(handles) // 3)), fontsize=9, frameon=False)
+    for h in legend.legend_handles:  # markers are drawn tiny; keep them readable in the legend
+        if hasattr(h, "set_sizes"):
+            h.set_sizes([25])
+
+
+def plot_score_timeline(score_val, score_test, label_test, threshold, meta=None,
                         threshold_trace=None):
-    """One score-versus-time figure: the last train scores, the test scores, the
+    """One score-versus-time figure: the last validation scores, the test scores, the
     ground-truth anomaly shading, the threshold (fixed line or streaming trace) and the
     TP/FP/FN markers. `meta` is a dict: `model`, `machine`, `scenario`, `threshold_name`,
     `result` (one line of counts) and `prediction`.
     Returns the `Figure`, or `None` when there is nothing to plot."""
-    if score_train is None:
-        score_train = np.zeros(0)
-    # The full train trace is ~10x the test one (stride-1 windows) and would squeeze test
-    # into the last tenth of the axis; a short tail is enough to show the hand-over.
-    score_train = np.asarray(score_train)[-max(1, len(score_test) // TRAIN_TAIL_DIVISOR):]
     score_test = np.asarray(score_test)
-    n_train = len(score_train)
-    n_test = len(score_test)
-    total_len = n_train + n_test
+    # The full validation trace may be several times the test one and would squeeze test
+    # into a corner of the axis; a short tail is enough to show the hand-over.
+    val = np.zeros(0) if score_val is None else np.asarray(score_val)[-max(1, len(score_test) // VAL_TAIL_DIVISOR):]
+    n_val, n_test = len(val), len(score_test)
+    total_len = n_val + n_test
     if total_len == 0:
         return None
 
     meta = meta or {}
-    full_scores = np.concatenate([score_train, score_test])
+    full_scores = np.concatenate([val, score_test])
     label_test = np.asarray(label_test)
     prediction = meta.get("prediction")
 
@@ -82,128 +141,93 @@ def plot_score_timeline(score_train, score_test, label_test, threshold, meta=Non
     n_clipped = int(np.sum(full_scores > top))
 
     # 1. Ground-truth shading (test region only -- labels exist there)
-    anom_segments = get_anomaly_segments(label_test)
-    for i, (start_i, end_i) in enumerate(anom_segments):
-        ax.axvspan(n_train + start_i, n_train + end_i, facecolor='#FF0000', alpha=0.18,
-                   linewidth=0, label='Ground-truth anomaly' if i == 0 else "", zorder=1)
+    for i, (start_i, end_i) in enumerate(get_anomaly_segments(label_test)):
+        ax.axvspan(n_val + start_i, n_val + end_i, facecolor='#FF0000', alpha=0.18,
+                   linewidth=0, label='Segmen Anomali' if i == 0 else "", zorder=1)
 
-    # 2. Score signal -- train dimmer than test, one continuous trace
-    if n_train:
-        ax.plot(range(n_train), score_train, color='#1565C0', alpha=0.4, linewidth=0.8,
-                label='Train score (tail)', zorder=2)
-    ax.plot(range(n_train, total_len), score_test, color='#1565C0', alpha=0.75,
-            linewidth=1.0, label='Test score', zorder=2)
+    # 2. Score signal -- validation dimmer than test
+    if n_val:
+        ax.plot(range(n_val), val, color='#1565C0', alpha=0.4, linewidth=0.8, zorder=2)
+    ax.plot(range(n_val, total_len), score_test, color='#1565C0', alpha=0.75, linewidth=1.0, zorder=2)
 
     # 3. Threshold -- streaming trace or a fixed line
     if has_trace:
         full_th = np.full(total_len, np.nan)
-        full_th[n_train:] = threshold_trace
-        ax.plot(full_th, color='black', linestyle='--', linewidth=1.6, alpha=0.85,
-                label='Threshold (streaming)', zorder=3)
+        full_th[n_val:] = threshold_trace
+        ax.plot(full_th, color='black', linewidth=1.6, alpha=0.85,
+                label=policy_name(meta) or 'Threshold', zorder=3)
     elif threshold is not None and threshold >= 0:
-        ax.axhline(threshold, color='black', linestyle='--', linewidth=1.8, alpha=0.9,
-                   label=f'Threshold ({threshold:.4g})', zorder=3)
+        ax.axhline(threshold, color='black', linewidth=1.8, alpha=0.9,
+                   label=policy_name(meta) or 'Threshold', zorder=3)
 
     # 4. Phase boundary
-    if n_train:
-        ax.axvline(n_train, color='green', linestyle='-', linewidth=2, alpha=0.5,
-                   label='End of train / start of test', zorder=3)
+    if n_val:
+        ax.axvline(n_val, color='black', linestyle=':', linewidth=1.5,
+                   label='Akhir Validasi', zorder=3)
 
     # 5. Decision markers (test region only), every one of them. Points above the axis are drawn on its edge.
     if prediction is not None:
-        prediction = np.asarray(prediction)
-        masks = confusion_masks(label_test, prediction)
+        masks = confusion_masks(label_test, np.asarray(prediction))
         for mask, color, size, name in (
-            (masks["TP"], '#2E7D32', 12, 'TP: flagged, was anomalous'),
-            (masks["FP"], '#FF8F00', 18, 'FP: flagged, was normal'),
-            (masks["FN"], '#D32F2F', 24, 'FN: missed anomaly'),
+            (masks["TP"], '#2E7D32', 10, 'True Positive'),
+            (masks["FP"], '#FF8F00', 10, 'False Positive'),
+            (masks["FN"], '#D32F2F', 10, 'False Negative'),
         ):
             idx = np.where(mask)[0]
             if len(idx) > 0:
-                ax.scatter(n_train + idx, np.minimum(score_test[idx], top), color=color,
-                           s=size, alpha=0.95, label=name, zorder=5)
+                ax.scatter(n_val + idx, np.minimum(score_test[idx], top), color=color,
+                           s=size, linewidths=0, alpha=0.95, label=name, zorder=5)
 
-    ax.set_xlim(0, total_len)
-    # Reconstruction errors are heavy-tailed: most scores sit near zero and a few are
-    # thousands of times larger. Past a ratio of SYMLOG_RATIO the axis turns logarithmic
-    # above the 90th percentile and stays linear below it, so the normal band keeps its height.
-    bulk = max(float(np.quantile(full_scores, 0.9)), 1e-12)
-    heavy = top > SYMLOG_RATIO * bulk
-    if heavy:
-        ax.set_yscale('symlog', linthresh=bulk, linscale=2)
-    ax.set_ylim(bottom, top)
-    ax.set_xlabel("Timestep (train tail, then test)", fontsize=11)
-    ax.set_ylabel("Anomaly score (log scale)" if heavy else "Anomaly score", fontsize=11)
-    ax.tick_params(labelsize=10)
-
-    lines = [run_title(meta)]
-    if meta.get("result"):
-        lines.append(meta["result"])
-    fig.suptitle("Anomaly Score Timeline", fontsize=13, fontweight="bold")
-    ax.set_title(chr(10).join(lines), fontsize=10, loc="left")
-
-    # The legend sits below the axes, in three columns, so it never covers the scores.
-    ax.legend(loc='upper center', bbox_to_anchor=(0.5, -0.13), ncols=3, fontsize=9, frameon=False)
+    _finish_timeline(ax, fig, val, top, bottom, n_val, n_test, "Timeline Skor Anomali", run_title(meta),
+                     meta.get("result", ""))
     if n_clipped:
         print(f"    [figure] {run_title(meta)}: {n_clipped} scores above the axis "
               f"(max {full_scores.max():.3g}); their markers sit on the top edge.")
     return fig
 
-def plot_adaptation_timeline(score_train, score_test, score_baseline, label_test, threshold,
+def plot_adaptation_timeline(score_val, score_test, score_baseline, label_test, threshold,
                              meta=None, threshold_trace=None):
     """Test scores before (the frozen model, S1's) and after adaptation on one axis, with the last
-    train scores, the ground-truth shading and the threshold. For the cells that adapt (S2, S4):
+    validation scores, the ground-truth shading and the threshold. For the cells that adapt (S2, S4):
     the gap between the two test traces is what the update changed. Same axis rules as
     `plot_score_timeline`. Returns the `Figure`, or `None` when there is nothing to plot."""
     score_test = np.asarray(score_test)
     score_baseline = np.asarray(score_baseline)
     if len(score_test) == 0 or len(score_baseline) != len(score_test):
         return None
-    train = np.zeros(0) if score_train is None else np.asarray(score_train)
-    train = train[-max(1, len(score_test) // TRAIN_TAIL_DIVISOR):]
-    n_train, n_test = len(train), len(score_test)
+    val = np.zeros(0) if score_val is None else np.asarray(score_val)
+    val = val[-max(1, len(score_test) // VAL_TAIL_DIVISOR):]
+    n_val, n_test = len(val), len(score_test)
     meta = meta or {}
-    every = np.concatenate([train, score_baseline, score_test])
+    every = np.concatenate([val, score_baseline, score_test])
 
     fig, ax = plt.subplots(figsize=(10, 5.8), layout="constrained")
     ax.grid(True, alpha=0.2, linestyle='--', zorder=0)
     for i, (start_i, end_i) in enumerate(get_anomaly_segments(np.asarray(label_test))):
-        ax.axvspan(n_train + start_i, n_train + end_i, facecolor='#FF0000', alpha=0.18,
-                   linewidth=0, label='Ground-truth anomaly' if i == 0 else "", zorder=1)
-    if n_train:
-        ax.plot(range(n_train), train, color='#1565C0', alpha=0.4, linewidth=0.8,
-                label='Train score (tail)', zorder=2)
-        ax.axvline(n_train, color='green', linewidth=2, alpha=0.5,
-                   label='End of train / start of test', zorder=3)
-    x = np.arange(n_train, n_train + n_test)
+        ax.axvspan(n_val + start_i, n_val + end_i, facecolor='#FF0000', alpha=0.18,
+                   linewidth=0, label='Segmen Anomali' if i == 0 else "", zorder=1)
+    if n_val:
+        ax.plot(range(n_val), val, color='#1565C0', alpha=0.4, linewidth=0.8, zorder=2)
+        ax.axvline(n_val, color='black', linestyle=':', linewidth=1.5, label='Akhir Validasi', zorder=3)
+    x = np.arange(n_val, n_val + n_test)
     ax.plot(x, score_baseline, color='#1565C0', alpha=0.75, linewidth=1.0,
-            label='Test score (no adaptation)', zorder=2)
+            label='Skor pengujian (tanpa adaptasi)', zorder=2)
     ax.plot(x, score_test, color='#FF8F00', alpha=0.9, linewidth=1.0,
-            label='Test score (with adaptation)', zorder=3)
+            label='Skor pengujian (dengan adaptasi)', zorder=3)
 
     top = float(np.quantile(every, Y_TOP_QUANTILE))
     if threshold_trace is not None and len(threshold_trace) == n_test:
-        trace = np.full(n_train + n_test, np.nan)
-        trace[n_train:] = threshold_trace
-        ax.plot(trace, color='black', linestyle='--', linewidth=1.6, alpha=0.85,
-                label='Threshold (streaming)', zorder=4)
+        trace = np.full(n_val + n_test, np.nan)
+        trace[n_val:] = threshold_trace
+        ax.plot(trace, color='black', linewidth=1.6, alpha=0.85,
+                label=policy_name(meta) or 'Threshold', zorder=4)
         top = max(top, float(np.quantile(threshold_trace, Y_TOP_QUANTILE)))
     elif threshold is not None and 0 <= threshold <= 3 * top:
-        ax.axhline(threshold, color='black', linestyle='--', linewidth=1.8, alpha=0.9,
-                   label=f'Threshold ({threshold:.4g})', zorder=4)
+        ax.axhline(threshold, color='black', linewidth=1.8, alpha=0.9,
+                   label=policy_name(meta) or 'Threshold', zorder=4)
         top = max(top, float(threshold))
-    top *= 1.15
-    bulk = max(float(np.quantile(every, 0.9)), 1e-12)
-    heavy = top > SYMLOG_RATIO * bulk
-    if heavy:
-        ax.set_yscale('symlog', linthresh=bulk, linscale=2)
-    ax.set_xlim(0, n_train + n_test)
-    ax.set_ylim(min(0.0, float(every.min())), top)
-    ax.set_xlabel("Timestep (train tail, then test)", fontsize=11)
-    ax.set_ylabel("Anomaly score (log scale)" if heavy else "Anomaly score", fontsize=11)
-    fig.suptitle("Anomaly Score Before and After Adaptation", fontsize=13, fontweight="bold")
-    ax.set_title(run_title(meta), fontsize=10, loc="left")
-    ax.legend(loc='upper center', bbox_to_anchor=(0.5, -0.13), ncols=3, fontsize=9, frameon=False)
+    _finish_timeline(ax, fig, val, top * 1.15, min(0.0, float(every.min())), n_val, n_test,
+                     "Skor Anomali dengan TTA", run_title(meta))
     return fig
 
 
@@ -240,8 +264,7 @@ def plot_ranking_curves(anomaly_score, label, title=None):
         ax.grid(True, alpha=0.2)
         ax.tick_params(labelsize=11)
         ax.legend(loc='lower right' if ax is ax_roc else 'lower left', fontsize=11)
-    if title:
-        fig.suptitle(title, fontsize=12)
+    set_head(fig, "Kurva Precision-Recall dan ROC", title or "")
     return fig
 
 def plot_feature_importance(dim_score, prediction, label, meta=None, top_n=10):   # top_n: sensors shown; a plotting choice
@@ -252,10 +275,10 @@ def plot_feature_importance(dim_score, prediction, label, meta=None, top_n=10): 
     Returns the `Figure`, or `None` when there is nothing to plot.
     """
     masks = confusion_masks(label, prediction)
-    groups = [("TP (Detected)", masks["TP"], '#2E7D32'),
-              ("FP (False Alarm)", masks["FP"], '#FF8F00'),
-              ("FN (Missed)", masks["FN"], '#D32F2F'),
-              ("TN (Correct Rejection)", masks["TN"], '#1565C0')]
+    groups = [("True Positive", masks["TP"], '#2E7D32'),
+              ("False Positive", masks["FP"], '#FF8F00'),
+              ("False Negative", masks["FN"], '#D32F2F'),
+              ("True Negative", masks["TN"], '#1565C0')]
     if not any(np.any(g[1]) for g in groups):
         return None
 
@@ -276,15 +299,14 @@ def plot_feature_importance(dim_score, prediction, label, meta=None, top_n=10): 
         ax.set_xticks(range(len(top)))
         ax.set_xticklabels(top + 1, rotation=45)
     for ax in axes[1]:
-        ax.set_xlabel("Feature (1-based)", fontsize=11)
+        ax.set_xlabel("Fitur", fontsize=11)
     for ax in axes[:, 0]:
-        ax.set_ylabel("Share of anomaly score (%)", fontsize=11)
-    if meta:
-        fig.suptitle(meta, fontsize=12)
+        ax.set_ylabel("Kontribusi Skor (%)", fontsize=11)
+    set_head(fig, "Feature Importance", meta or "")
     return fig
 
 def run_visual_suite(anomaly_score, label, prediction, threshold, meta=None,
-                     anomaly_score_train=None, dim_score=None, threshold_trace=None,
+                     anomaly_score_val=None, dim_score=None, threshold_trace=None,
                      baseline_score=None) -> dict:
     """
     Builds the research visualization suite: one composite score-timeline figure, the PR
@@ -298,22 +320,22 @@ def run_visual_suite(anomaly_score, label, prediction, threshold, meta=None,
     # 1. Performance line for the title
     valid = label != -1
     counts = confusion_counts(label[valid], prediction[valid])
-    tp, fp, fn, tn = counts["TP"], counts["FP"], counts["FN"], counts["TN"]
+    tp, fp = counts["TP"], counts["FP"]
     rate = float(np.mean(prediction[valid])) if valid.any() else 0.0
-    fpr_norm = float(np.mean(prediction[(label == 0) & valid])) if np.any((label == 0) & valid) else 0.0
-    meta["result"] = (f"TP {tp} | FP {fp} | FN {fn} | TN {tn} | flagged {rate:.2%} of test points | "
-                      f"false alarms on normal points {fpr_norm:.2%}")
+    precision = tp / (tp + fp) if tp + fp else 0.0
+    f1, f1c = threshold_scores(label, prediction)
+    meta["result"] = f"Alarm rate {rate:.2%} | Precision {precision:.3f} | F1 {f1:.3f} | F1-C {f1c:.3f}"
     meta["prediction"] = prediction
 
     # 2. The one score-versus-time figure
-    fig = plot_score_timeline(anomaly_score_train, anomaly_score, label, threshold,
+    fig = plot_score_timeline(anomaly_score_val, anomaly_score, label, threshold,
                               meta=meta, threshold_trace=threshold_trace)
     if fig is not None:
         figures["score_timeline"] = fig
 
     # Only the cells that adapt pass `baseline_score`: the frozen model's test scores, beside the adapted ones.
     if baseline_score is not None:
-        fig = plot_adaptation_timeline(anomaly_score_train, anomaly_score, baseline_score, label, threshold,
+        fig = plot_adaptation_timeline(anomaly_score_val, anomaly_score, baseline_score, label, threshold,
                                        meta=meta, threshold_trace=threshold_trace)
         if fig is not None:
             figures["score_timeline_adapted"] = fig
@@ -330,3 +352,76 @@ def run_visual_suite(anomaly_score, label, prediction, threshold, meta=None,
             figures["plot_feature_importance"] = fig
 
     return figures
+
+
+def threshold_scores(label, prediction):
+    """(F1-score, Composite F-score) of one prediction on the test points, label -1 left out. The composite is the
+    harmonic mean of the point precision and the point-adjusted recall: a segment counts fully once one of its points
+    is flagged. Same definitions as `classification_metrics` (`F1`, `F1_c_PA`)."""
+    label, prediction = np.asarray(label), np.asarray(prediction)
+    keep = label != -1
+    y, p = label[keep].astype(int), prediction[keep].astype(int)
+    hmean = lambda a, b: 2 * a * b / (a + b) if a + b > 0 else 0.0
+    if not (y == 1).any() or not p.any():
+        return 0.0, 0.0
+    precision = float(p[y == 1].sum() / p.sum())
+    recall = float(p[y == 1].mean())
+    recall_pa = float(point_adjustment(y, p)[y == 1].mean())
+    return hmean(precision, recall), hmean(precision, recall_pa)
+
+
+# The score keeps the timeline's blue, so no threshold is blue. Fixed thresholds are dashed, as in the timeline;
+# the two dynamic ones are solid steps.
+THRESHOLD_STYLE = {"q95": "#424242", "POT": "#6A1B9A", "Best F1": "#EF6C00",
+                   "DSPOT": "#795548", "R-DSPOT": "#00897B"}
+
+
+def plot_threshold_comparison(score_val, score_test, label_test, thresholds, scores, meta=None):
+    """One machine and model in the score timeline's layout: validation then test scores with every threshold drawn
+    over them as a solid line, and each threshold's F1 and F1-C (composite F-score) in its legend entry. `thresholds`
+    maps a name in `THRESHOLD_STYLE` to a constant (a line) or an array the length of the test scores (a step line);
+    `scores` maps the name to `(F1-score, Composite F-score)`. The legend reads in three columns: the markings, the
+    static thresholds, the dynamic ones. Returns the `Figure`, or `None` when there is nothing to plot."""
+    score_test = np.asarray(score_test)
+    val = np.zeros(0) if score_val is None else np.asarray(score_val)[-max(1, len(score_test) // VAL_TAIL_DIVISOR):]
+    n_val, n_test = len(val), len(score_test)
+    if n_test == 0:
+        return None
+    every = np.concatenate([val, score_test])
+    top = float(np.quantile(every, Y_TOP_QUANTILE))
+    fig, ax = plt.subplots(figsize=(10, 5.8), layout="constrained")
+    ax.grid(True, alpha=0.2, linestyle='--', zorder=0)
+    markings = []
+    for i, (a, b) in enumerate(get_anomaly_segments(np.asarray(label_test))):
+        span = ax.axvspan(n_val + a, n_val + b, facecolor='#FF0000', alpha=0.18, linewidth=0, label='Segmen Anomali',
+                          zorder=1)
+        if i == 0:
+            markings.append(span)
+    if n_val:
+        ax.plot(range(n_val), val, color='#1565C0', alpha=0.4, linewidth=0.8, zorder=2)
+    ax.plot(range(n_val, n_val + n_test), score_test, color='#1565C0', alpha=0.75, linewidth=1.0, zorder=2)
+    anomalous = np.flatnonzero(np.asarray(label_test) == 1)
+    if len(anomalous):
+        markings.append(ax.scatter(n_val + anomalous, score_test[anomalous], color='#D32F2F', s=6,
+                                   label='Titik Anomali', zorder=3))
+    if n_val:
+        markings.append(ax.axvline(n_val, color='black', linestyle=':', linewidth=1.5, label='Akhir Validasi', zorder=3))
+    lines = {}
+    for name, value in thresholds.items():
+        f1, comp = scores[name]
+        label = f"{name} (F1 {f1:.3f}, F1-C {comp:.3f})"
+        if np.ndim(value) == 0:
+            lines[name] = ax.axhline(float(value), color=THRESHOLD_STYLE[name], linewidth=1.6, label=label, zorder=4)
+            if float(value) <= 3 * top:
+                top = max(top, float(value))
+        else:
+            lines[name] = ax.step(np.arange(n_val, n_val + n_test), value, where="post", color=THRESHOLD_STYLE[name],
+                                  linewidth=1.6, label=label, zorder=4)[0]
+            top = max(top, float(np.quantile(value, Y_TOP_QUANTILE)))
+    blank = plt.Line2D([], [], linestyle="none", label=" ")
+    column = lambda items: (items + [blank] * 3)[:3]
+    handles = (column(markings) + column([lines[n] for n in ("q95", "POT", "Best F1") if n in lines])
+               + [lines[n] for n in ("DSPOT", "R-DSPOT") if n in lines])
+    _finish_timeline(ax, fig, val, top * 1.15, min(0.0, float(every.min())), n_val, n_test,
+                     "Perbandingan Threshold", run_title(meta or {}), handles=handles)
+    return fig

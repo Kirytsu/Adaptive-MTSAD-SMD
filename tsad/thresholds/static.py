@@ -49,7 +49,7 @@ class PotPolicy(ThresholdPolicy):
     OmniAnomaly's `pot_eval` runs `SPOT.run(dynamic=False)`, which replaces the extreme quantile by
     the initial threshold at the first test score above it and reports the mean of its thresholds
     (`spot.py:426-429`, `eval_methods.py:141`), so its number is close to the initial quantile.
-    The paper is followed, not that script (decided 2026-10-12).
+    The paper is followed, not that script.
     """
 
     name = "pot"

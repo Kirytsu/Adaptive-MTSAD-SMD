@@ -30,6 +30,7 @@ from scipy.stats import chi2
 
 from tsad.config import CandiConfig
 
+from tsad.utils.timing import sync
 from .base import TTAStrategy, TTAUpdateResult, clipped_sgd
 from .sana import SANA
 
@@ -182,8 +183,10 @@ class CANDIStrategy(TTAStrategy):
                 self._buffers[which].append(np.asarray(x_batch)[selection])
                 self.admitted[which] += int(selection.sum())
             if self.buffered(which) >= self.min_samples:
+                sync()
                 t0 = time.perf_counter()
                 self._run_steps(detector, np.concatenate(self._buffers[which], axis=0), which)
+                sync()
                 elapsed += time.perf_counter() - t0
                 self._buffers[which] = []
 

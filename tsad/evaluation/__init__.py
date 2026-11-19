@@ -16,11 +16,10 @@ from .metrics import (
     event_metrics,
     point_adjustment,
     ranking_metrics,
-    separation,
 )
 from .postprocessing import ScoreProcessor, cap_scores
 
 __all__ = [
     "Evaluator", "PointAlignment", "flatten_dims","ScoreProcessor", "cap_scores", "classification_metrics", "confusion_counts",
-    "confusion_masks", "debug_metrics", "event_metrics", "point_adjustment", "ranking_metrics", "separation",
+    "confusion_masks", "debug_metrics", "event_metrics", "point_adjustment", "ranking_metrics",
 ]

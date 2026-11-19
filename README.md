@@ -5,7 +5,7 @@ Dataset (SMD). The question it measures is whether **streaming thresholds and te
 adaptation help each other**, or whether either alone accounts for the gain.
 
 > **Status.** Parameters, detector roster, threshold family and the four-cell design
-> described below are wired in code, not just decided. The thesis setting is `tsad/configs/thesis.py`, which spells out
+> described below are wired in code. The thesis setting is `tsad/configs/thesis.py`, which spells out
 > every value it uses; the dataclass defaults in `tsad/config.py` are M2N2's own setting (the `m2n2` preset, S1 and S3,
 > adaptation off until `tta.enabled` is turned on), and `candi` is the CANDI paper's. Claims about the papers
 > cite either a file under `reference/` or a paper identifier; the provenance of each
@@ -56,7 +56,7 @@ threshold, no adaptation) is the headline measurement.
 
 The gate described above is M2N2's. CANDI selects whole windows by its own rule: a latent
 distance test plus a score test against its own threshold (the (100 − α)th percentile of
-validation scores). In S4-gate the streaming threshold's decision replaces that score
+validation scores). In S4-gate the streaming threshold's call replaces that score
 test (`tsad/adaptation/candi.py`, `CANDIStrategy.curate`).
 With `ThresholdConfig.s2_gate_per_threshold`, S2 mirrors that for the static rows: the update is gated by the S1 threshold of
 each row (q95, POT, best-F1 oracle), one adaptation stream per row, and a row is read on the stream its own gate produced.
@@ -70,7 +70,7 @@ plus an oracle ceiling that is never compared as a peer.
 | | Non-parametric | Extreme-value |
 |---|---|---|
 | **Static** | quantile of validation scores (q95 in the thesis) | POT |
-| **Streaming** | NDT (not in the thesis run) | DSPOT, `dspot_recal` |
+| **Streaming** | NDT (not in the thesis run) | DSPOT, `rdspot` |
 | **Ceiling** | best-F1 oracle: the threshold with the best raw F1 on the test scores (CANDI's `best_f1`; uses test labels) | |
 
 - **Quantile** — the `1 − target_fpr` quantile of the validation scores by default (q99); the thesis lists `q95` explicitly,
@@ -92,15 +92,15 @@ plus an oracle ceiling that is never compared as a peer.
   calibrated on the validation split only (the initial threshold is never refreshed on the stream).
   In S4-gate the same DSPOT, at risk 0.01, decides what the adapter learns from and makes the
   reported predictions (`gate_risk` unset).
-- **`dspot_recal`** — this project's own addition, not Siffer's, in the `thesis` run beside plain DSPOT (it replaced NDT
-  on 2026-10-30). Plain DSPOT with two corrections. Every hour, a one-sided CUSUM raises the extreme quantile a little
+- **`rdspot`** — this project's own addition, not Siffer's, in the `thesis` run beside plain DSPOT (it replaced NDT). Plain DSPOT with two corrections. Every hour, a one-sided CUSUM raises the extreme quantile a little
   after an hour with a near alarm (an excess within the peaks' Q3 + 3 IQR) and lets it back down after a quiet hour,
-  never below plain DSPOT (`dspot_recal_eta = 0.1`, allowance the validation's share of alarm hours). At most once a
+  never below plain DSPOT (`rdspot_eta = 0.1`, allowance the validation's share of alarm hours). At most once a
   day, a trigger refits DSPOT: too low when every hourly median of the last day is over the threshold (DSPOT
   calibrated again on that day), too high when the last day had no alarm, moved down against the 7 days before, and
-  the threshold sits above max(day max, median daily peak of the 7 days) + 3 IQR (the GPD refitted on the peaks under
-  that). Too low only raises the threshold, too high only lowers it. `dspot_recal_hour = 60`, `peak_fence_days = 7`
-  (`tsad/thresholds/dspot_recal.py`, `DspotRecalPolicy`).
+  the threshold sits above max(day max, normal daily peak of the 7 days) + 3 IQR of the day, where the normal daily peak
+  is the highest daily maximum within median + 3 MAD of the 7 (Hampel identifier, Leys et al. 2013); DSPOT is then
+  refitted on that day alone. Too low only raises the threshold, too high only lowers it. `rdspot_hour = 60`, `peak_fence_days = 7`
+  (`tsad/thresholds/rdspot.py`, `RDspotPolicy`).
 - **NDT** — Hundman et al., arXiv:1802.04431. EWMA-smoothed errors over `h = 1440` (telemanom's
   2100 scaled to one day of one-minute SMD rows, with batch 60 (one hour), smoothing span 60 and error buffer 60);
   `ε = μ(e_s) + z·σ(e_s)` with `z ∈ {2.5 … 10.0}` (telemanom's code searches 2.5 … 11.5 and falls back to 12; ours follows the code) chosen by
@@ -124,7 +124,7 @@ MLP, USAD and LSTM-AE are the detectors the thesis adapts, under M2N2 and CANDI;
 preset. MLP is the backbone both adaptation papers ran, and the one the ports are checked on against their published
 numbers. In the `m2n2` preset MLP is off (`--models mlp` turns it on).
 
-USAD reads the same standard-scaled windows as the others (2026-10-13), with its sigmoid decoder kept.
+USAD reads the same standard-scaled windows as the others, with its sigmoid decoder kept.
 Its author's thesis (tel-03681871) and M2N2's scripts min-max normalise, but the min-max fit on the
 training portion leaves test values up to hundreds of ranges outside [0, 1], where the sigmoid cannot
 follow: S1 AUROC averaged 0.661 on 1-1, 1-4, 1-7 and 3-2, against 0.790 with the standard scaler.
@@ -181,10 +181,10 @@ sources are reconciled by reasoning from all of them.
 | train optimizer | AdamW 1e-3, wd 0 (Adam for LSTM-AE and USAD) | Adam 1e-4 in its code (the paper states 1e-3), wd 1e-4 | thesis: Adam 1e-3, wd 1e-4, 5-epoch warm-up then cosine (`lr_schedule="candi"`); `m2n2` preset: AdamW 1e-3, wd 0 | the thesis pretrains with CANDI's recipe so its backbone equals the one the CANDI paper adapts |
 | TTA batch | 1 | 256 | thesis: 256 for both; `m2n2` preset: M2N2 1 | the thesis runs M2N2 as CANDI ran it (`protocol="candi"`); at batch 256 M2N2 keeps almost none of its gain (vault check, one seed) |
 | TTA optimizer | plain SGD, 1 step per batch | SGD, momentum 0.9, Nesterov | thesis: momentum SGD for both; `m2n2` preset: M2N2's plain SGD | follows the protocol above |
-| TTA learning rate | 1e-3 yaml default (SWaT); 0.05–0.1 per SMD machine, grid-searched on test F1 | 0.01 from TSB-AD's `Optimal_Multi_algo_HP_dict` (`HP_list.py:122`), a tuned table; its own config says 1e-4; its scripts use 0.001–0.1 per machine and α | thesis: M2N2 0.01, CANDI 0.03; `m2n2` preset: 0.01 | M2N2's 0.01 is untuned: plain SGD at test time needs a larger value than Adam's 1e-3 at training for the same step (reasoning, not measured), inside M2N2's cross-dataset range. CANDI's 0.03 is `thesis.py`'s value with no recorded reason; the vault decision was 0.01. Neither source covers USAD or LSTM-AE |
+| TTA learning rate | 1e-3 yaml default (SWaT); 0.05–0.1 per SMD machine, grid-searched on test F1 | 0.01 from TSB-AD's `Optimal_Multi_algo_HP_dict` (`HP_list.py:122`), a tuned table; its own config says 1e-4; its scripts use 0.001–0.1 per machine and α | thesis: M2N2 0.01, CANDI 0.03; `m2n2` preset: 0.01 | M2N2's 0.01 is untuned: plain SGD at test time needs a larger value than Adam's 1e-3 at training for the same step (reasoning, not measured), inside M2N2's cross-dataset range. CANDI's 0.03 is `thesis.py`'s value with no recorded reason. Neither source covers USAD or LSTM-AE |
 | CANDI steps / gating / α | — | 5 / 0.5 from the same TSB-AD table (`HP_list.py:122`); α ∈ {0.5, 1, 5} | thesis: 5 / 0 / 5; `candi` preset: the paper's per-machine values | the thesis starts SANA's side-networks closed (gating 0) and skips false-positive mining for USAD and LSTM-AE (`fpm_off_for`), whose latent the chi-square cut-off was not set for; α = 5 is one of the three values the paper reports (0.5, 1, 5) |
 | SANA | — | `TCN_iTrans` (temporal convolution + inter-variable attention) | `TCN_iTrans` | what the paper describes |
-| scaler | std | standard | standard | min-max left USAD's test values far outside [0, 1] (2026-10-13) |
+| scaler | std | standard | standard | min-max left USAD's test values far outside [0, 1] |
 | validation split | none | 0.8 / 0.2 | 0.2 chronological | CANDI needs it; it also removes LSTM-AE's Mahalanobis statistics being fitted on memorised training errors |
 | threshold calibration | training statistics | 99.5th percentile of validation | validation | training scores are what the optimizer minimised, so their quantile is optimistically tight |
 | seeds | 2023 | 3 seeds | 2023, 2024, 2025 (`--seeds`; the default is the single seed 2023) | one run is not reportable |
@@ -216,9 +216,7 @@ backbone (S1) is checked before adaptation (S2); AUROC and AUPRC decide, F1 is r
 (`reference/CANDI/threshold.py:32`), not an anomaly ratio. The M2N2 paper's own tables are
 no longer a target: CANDI's M2N2 row runs M2N2's loss and gate inside CANDI's pipeline, with
 different numbers, and M2N2 as CANDI ran it is `TTAConfig(protocol="candi")`. The checks,
-their pass line and the paper's numbers are in the vault
-(`research/Dynamic AD/decisions/2026-09-23-reproduction-checks-verify-the-ports.md`,
-`notes/candi-paper-smd-numbers-2026-10-11.md`).
+their pass line and the paper's numbers are in the vault under `research/Dynamic AD/`.
 
 ---
 
@@ -257,15 +255,17 @@ python scratch/repro/candi_check.py --machine 2-1 --s2       # S1 + FPM and SANA
 
 Results land in `runs/[<run_group>/]<dataset>/<machine>/<model>/`: one `metrics.csv` for every adapter's rows, one flat folder per
 result named `<scenario>[_<adapter>]_<threshold>` (`s1_q95`, `s2_m2n2_pot`, `s2_candi_q95`, `s3_dspot`, `s4_m2n2_ndt`), and a
-`config_<adapter>.json` and `run_log_<adapter>.txt` per run.
+`config_<adapter>.json` and `run_log_<adapter>.txt` per run. The whole run's log is `runs/<run_group>/run_log.txt`.
 A run replaces the rows it produced again (same scenario, threshold, model and seed) and keeps the other adapters' rows, so a run
 with another detrend setting needs its own `run_group`.
 
-The `metrics.csv` columns that are not self-explanatory: `Anomalies_Trained_On` is the share of the stream's anomalous windows the
-adaptation trained on (0 when nothing adapts); `Update_Ratio` the share of all windows it trained on; `Flagged_per_Anomaly` the
-windows the threshold flagged per true anomalous window (1 flags as many as there are anomalies); `Sep_Gap` the gap between the
-median anomalous and median normal score, in robust deviations of the normal scores (`(median_anom - median_normal) / (1.4826 *
-MAD_normal)`); `Recall_PA` is the point-adjusted recall, which is the share of anomalous points inside a detected segment.
+The `metrics.csv` columns that are not self-explanatory: `Anomaly contamination` is the share of the stream's anomalous windows
+the adaptation trained on (0 when nothing adapts); `Update ratio` the share of all windows it trained on; `Recall PA` the
+point-adjusted recall, the share of anomalous points inside a detected segment; `Composite F-score` the harmonic mean of point
+precision and `Recall PA`; `Event recall` the share of anomaly segments with at least one flag; `Detection delay (min)` and
+`Relative detection delay` the minutes from a detected segment's start to its first flag, and that delay over the segment's
+length; `FPR` is the rate on normal test points
+beside the `Target FPR` the policy aimed at.
 
 ---
 
@@ -300,11 +300,12 @@ run.py             thin CLI entry point; argument parsing and the sweep loop liv
 run_all.py         the whole run, configured by the variables at its top (preset, run group, seeds, machines, arms)
 tests/             plain scripts, `python tests/<file>.py`
 tools/             verify_saved_runs.py, recomputes every saved metrics.csv row from its arrays;
-                   shift_report.py, the train-to-test shift of SMD machines from the data alone (tsad/analysis/shift.py)
+                   shift_figures.py, the input and score shift per machine (runs/shift_paper/);
+                   threshold_figures.py, the S1 and S3 thresholds per machine and model (into each model folder)
 data/              SMD and ASD raw series
 runs/              results and artifacts
 scratch/           throwaway diagnostics, not pipeline code (index in scratch/INDEX.txt; repro/ is the CANDI
-                   reproduction drivers, _trash/ what was cleared out on 2026-10-18)
+                   reproduction drivers, _trash/ what was cleared out)
 reference/         M2N2, CANDI, OmniAnomaly and telemanom, vendored read-only as protocol specs
 ```
 
@@ -352,5 +353,5 @@ reaches detectors through a registry — it is vendored here at
 
 ---
 
-Design decisions, the upstream parameter audit and the restructure plan live outside this
+Design notes, the upstream parameter audit and the restructure plan live outside this
 repository, in the knowledge vault under `research/Dynamic AD/`.

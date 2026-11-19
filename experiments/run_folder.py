@@ -7,7 +7,11 @@ import shutil
 from dataclasses import asdict
 from pathlib import Path
 
+import pandas as pd
+
+from experiments.cells.result import Scenario
 from tsad.config import RUNS_DIR, ExperimentConfig
+from tsad.thresholds.base import display_name
 
 
 def artifact_name(scenario_label: str, threshold_method: str) -> str:
@@ -22,16 +26,62 @@ def artifact_name(scenario_label: str, threshold_method: str) -> str:
     return "_".join([scenario, *adapter, *dynamic, *threshold])
 
 
+def split_label(scenario_label: str) -> tuple[str, str, str]:
+    """A cell label's parts as the metrics columns show them: `S2+M2N2` -> ("S2", "M2N2", ""), `S3+DYN_RDSPOT` ->
+    ("S3", "None", "rdspot"), `S4-GATE+DYN_NDT+CANDI` -> ("S4", "CANDI", "ndt"). The last is the dynamic policy's name, "" if none."""
+    base, *parts = scenario_label.upper().replace(" ", "").split("+")
+    dynamic = next((p[len("DYN_"):].lower() for p in parts if p.startswith("DYN_")), "")
+    adapter = next((p for p in parts if not p.startswith("DYN_")), "None")
+    return base.replace("-GATE", ""), adapter, dynamic
+
+
+def row_artifact_name(scenario: str, tta: str, threshold: str) -> str:
+    """The artifact folder of a metrics row from its `Scenario`, `TTA` and `Threshold` values (`S2`, `M2N2`, `q95` ->
+    `s2_m2n2_q95`; `S3`, `None`, `R-DSPOT` -> `s3_rdspot`)."""
+    adapter = [] if tta == "None" else [tta.lower()]
+    return "_".join([scenario.lower(), *adapter, threshold.lower().replace("-", "").replace(" ", "_")])
+
+
+_STATIC_KIND = {"Best F1": "Oracle"}
+
+
+def normalise_legacy_rows(df: pd.DataFrame) -> pd.DataFrame:
+    """Rows saved before the `TTA` column (`Scenario` as the cell label, `Threshold` "dynamic" for a streaming policy,
+    `Threshold type` Adaptive/Unsupervised) in the current form. A table that already has `TTA` is returned as is."""
+    if "TTA" in df.columns:
+        return df
+    df = df.copy()
+    parts = df["Scenario"].map(split_label)
+    df["Scenario"] = parts.map(lambda p: p[0])
+    df.insert(df.columns.get_loc("Scenario") + 1, "TTA", parts.map(lambda p: p[1]))
+    threshold = [display_name(p[2]) if p[2] else display_name(t) for p, t in zip(parts, df["Threshold"])]
+    df["Threshold type"] = ["Dynamic" if p[2] else _STATIC_KIND.get(t, "Static") for p, t in zip(parts, threshold)]
+    df["Threshold"] = threshold
+    return df
+
+
+def read_metrics(path) -> pd.DataFrame:
+    """A `metrics.csv` in the current form. "None" in `TTA` is a value, not a missing cell, so only empty cells and "nan"
+    are read as missing (pandas' defaults would turn "None" into NaN)."""
+    return normalise_legacy_rows(pd.read_csv(path, keep_default_na=False, na_values=["", "nan", "NaN"]))
+
+
+def adapter_name(cfg: ExperimentConfig, scenarios=None) -> str:
+    """The adapter a run is named by: its TTA method, or `none` when adaptation is off or no scenario of the run adapts."""
+    adapts = cfg.tta.enabled and (scenarios is None or any(Scenario.parse(s).adapts for s in scenarios))
+    return cfg.tta.method.lower() if adapts else "none"
+
+
 class RunFolder:
     """`runs/[<run_group>/]<dataset>/<machine>/<sorted_model_tag>/`: one folder per machine and model, holding every
     adapter's results (`s1_q95`, `s2_m2n2_q95`, `s2_candi_q95`, ... beside one `metrics.csv`). A run is one adapter's:
     its resolved config and log are `config_<adapter>.json` and `run_log_<adapter>.txt` (`none` without adaptation)."""
 
-    def __init__(self, dataset: str, machine: str, model_names: list, cfg: ExperimentConfig):
+    def __init__(self, dataset: str, machine: str, model_names: list, cfg: ExperimentConfig, scenarios=None):
         model_tag = "_".join(sorted(m.lower() for m in model_names))
         self.machine_dir = RUNS_DIR / cfg.run_group / dataset / machine   # an empty group adds nothing
         self.path = self.machine_dir / model_tag
-        self.adapter = cfg.tta.method.lower() if cfg.tta.enabled else "none"
+        self.adapter = adapter_name(cfg, scenarios)
         self.path.mkdir(parents=True, exist_ok=True)
 
         # Persist the resolved config alongside metrics for reproducibility.

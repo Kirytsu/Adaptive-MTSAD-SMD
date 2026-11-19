@@ -1,6 +1,8 @@
 """Threshold policy building for the cells that threshold as they stream."""
 from __future__ import annotations
 
+import time
+
 from tsad.config import ThresholdConfig
 from tsad.thresholds import build_policy
 
@@ -29,6 +31,8 @@ def streaming_policies(method: str, detectors, scores: dict, threshold: Threshol
         policy = build_policy(method, threshold)
         if not policy.streaming:
             raise ValueError(f"{method!r} is a static policy; S3/S4 need a streaming one.")
+        t0 = time.perf_counter()
         policy.calibrate(scores[detector.model_name]["val"])
+        policy.calibrate_s = time.perf_counter() - t0
         policies[detector.model_name] = policy
     return policies

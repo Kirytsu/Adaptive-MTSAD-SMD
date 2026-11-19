@@ -32,7 +32,7 @@ class ArtifactWriter:
         prediction: np.ndarray,
         anomaly_score: np.ndarray,
         dim_score: np.ndarray | None = None,
-        anomaly_score_train: np.ndarray | None = None,
+        anomaly_score_val: np.ndarray | None = None,
         threshold_trace: np.ndarray | None = None,
         baseline_score: np.ndarray | None = None,
     ) -> None:
@@ -43,6 +43,8 @@ class ArtifactWriter:
         np.save(art_dir / "anomaly_score.npy", anomaly_score)
         np.save(art_dir / "label.npy", label)
         np.save(art_dir / "prediction.npy", prediction)
+        if threshold_trace is not None:
+            np.save(art_dir / "threshold_trace.npy", threshold_trace)
 
         if threshold == 0.0:
             print(f"    [WARN] Could not find threshold for {model_name} in {scenario.upper()}. Using 0.0 as fallback.")
@@ -76,7 +78,7 @@ class ArtifactWriter:
         figures = run_visual_suite(
             anomaly_score, label, prediction, threshold,
             meta=meta,
-            anomaly_score_train=anomaly_score_train,
+            anomaly_score_val=anomaly_score_val,
             dim_score=dim_score,
             threshold_trace=threshold_trace,
             baseline_score=baseline_score,

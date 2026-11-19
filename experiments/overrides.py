@@ -1,6 +1,6 @@
 """CLI-to-config glue: loads the named preset and folds `run.py`'s named flags into
 dotted-path `--set` entries, so every flag (named or `--set`) is applied through the one
-walker in `tsad/overrides.py`. Named-flag entries are built first and the user's own
+walker in `tsad/overrides.py`. Named-flag entries are built first and the explicit
 `--set` entries are appended last, so an explicit `--set` always wins over a named flag."""
 from __future__ import annotations
 

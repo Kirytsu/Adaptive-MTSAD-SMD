@@ -21,29 +21,21 @@ from tsad.reporting import print_summary
 from tsad.utils import Logger
 
 PRESET = "thesis"
-RUN_GROUP = "thesis_v3"         # folder under runs/; None keeps the preset's
+RUN_GROUP = "thesis"            # folder under runs/; None keeps the preset's
 SEEDS = [2023]
 MACHINES = ["1-1", "1-2", "1-3", "1-4", "1-5", "1-6", "1-7", "1-8",
             "2-1", "2-2", "2-3", "2-4", "2-5", "2-6", "2-7", "2-8", "2-9",
             "3-1", "3-2", "3-3", "3-4", "3-5", "3-6", "3-7", "3-8", "3-9", "3-10", "3-11"]   # all 28 SMD machines
 SET: dict = {}                        # overrides for every arm, e.g. {"train.epochs": 30}
 
-ADAPTIVE_MODELS = ["mlp", "usad", "ae_lstm"]    # appended later, into the same folders
+ADAPTIVE_MODELS = ["mlp", "usad"]
 
 ARMS = [
     # adapter "m2n2" | "candi" | "none"; scenarios among s1, s2, s3, s4_gate; models; set = this arm's overrides;
     # seeds (optional) = the SEEDS this arm runs under, all of them when absent
-    # done: dict(tta="none", scenarios=["s1", "s3"], models=["pca"], set={}, seeds=[SEEDS[0]]),   # deterministic: the seed changes nothing
-    # done: dict(tta="none", scenarios=["s1", "s3"], models=["isolation_forest"], set={}),
-    # done (RUN_GROUP "thesis"): none s1,s3 / m2n2 and candi s2,s4_gate on mlp and usad with threshold.dynamic=dspot
-    # thesis_v2 stopped 2026-10-31 at CANDI 2/28 (adaptation broke behind dspot_recal); thesis_v3 (2026-10-31): dspot_recal
-    # two triggers + S4 score check
-    # thesis_v2 (2026-10-30): NDT dropped; the preset's dynamic thresholds are dspot and dspot_recal
-    dict(tta="none", scenarios=["s1", "s3"], models=["mlp"], set={}, seeds=[SEEDS[0]]),
-    dict(tta="m2n2", scenarios=["s2", "s4_gate"], models=["mlp"], set={}, seeds=[SEEDS[0]]),
-    dict(tta="candi", scenarios=["s2", "s4_gate"], models=["mlp"], set={}, seeds=[SEEDS[0]]),
-    # later: dict(tta="m2n2", scenarios=["s1", "s2", "s3", "s4_gate"], models=ADAPTIVE_MODELS, set={}),
-    #        dict(tta="candi", scenarios=["s2", "s4_gate"], models=ADAPTIVE_MODELS, set={}),
+    dict(tta="none", scenarios=["s1", "s3"], models=["pca", "isolation_forest"] + ADAPTIVE_MODELS, set={}),
+    dict(tta="m2n2", scenarios=["s2", "s4_gate"], models=ADAPTIVE_MODELS, set={}),
+    dict(tta="candi", scenarios=["s2", "s4_gate"], models=ADAPTIVE_MODELS, set={}),
 ]
 
 
@@ -69,10 +61,11 @@ def main() -> None:
     args = parser.parse_args()
     if args.arm:
         selected_arms = [arm for arm in ARMS if arm["tta"] == args.arm]
-    RUNS_DIR.mkdir(parents=True, exist_ok=True)
+    group_dir = RUNS_DIR / (RUN_GROUP or "")      # the whole run's log, beside its seed folders
+    group_dir.mkdir(parents=True, exist_ok=True)
     original_stdout = sys.stdout
     try:
-        sys.stdout = Logger(RUNS_DIR / "run_log.txt")
+        sys.stdout = Logger(group_dir / "run_log.txt")
         for seed in SEEDS:
             for arm in selected_arms:
                 if seed not in arm.get("seeds", SEEDS):
