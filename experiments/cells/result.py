@@ -7,7 +7,7 @@ builds its result instead of when the runner reads it back.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import Optional
 
@@ -63,6 +63,8 @@ class CellResult:
     update_ratio: float
     prediction_dyn: Optional[np.ndarray] = None
     threshold_trace: Optional[np.ndarray] = None
+    # The adapting cells' unit counts (`ADAPTATION_COUNTS` in `tsad.evaluation.evaluator`); empty when nothing adapts.
+    adaptation: dict = field(default_factory=dict)
 
 
 class StepClock:
@@ -90,7 +92,8 @@ class StepClock:
 def threshold_timing(base: dict, policy, clock: StepClock) -> dict:
     """`base` plus the threshold columns of a streaming cell: the policy's time per timestep (in microseconds), its
     calibration on the validation split added to "Validation time (s)", and, for a recalibrating policy, how many refits
-    it applied and the time spent refitting (refused and skipped attempts included)."""
+    it applied, the time spent refitting (refused and skipped attempts included) and every attempt by outcome and
+    trigger (`RECAL_COLUMNS` in `tsad.evaluation.evaluator`)."""
     out = {**base,
            "Validation time (s)": base.get("Validation time (s)", 0.0) + policy.calibrate_s,
            "Threshold update time (us/timestep)": clock.mean * 1e6,
@@ -98,4 +101,7 @@ def threshold_timing(base: dict, policy, clock: StepClock) -> dict:
     if policy.recalibrations is not None:
         out["Recalibrations"] = policy.recalibrations
         out["Recalibration time (s)"] = policy.recal_s
+    if policy.recal_counts is not None:
+        from tsad.evaluation.evaluator import RECAL_COLUMNS
+        out.update({column: policy.recal_counts[key] for key, column in RECAL_COLUMNS.items()})
     return out

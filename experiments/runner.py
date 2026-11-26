@@ -410,6 +410,7 @@ class ExperimentPipeline:
                     "Validation time (s)": result.timing.get("Validation time (s)", 0.0) + decision.calibrate_s},
             anomalies_trained_on=result.anomalies_trained_on,
             update_ratio=result.update_ratio,
+            adaptation=result.adaptation,
             seed=self.cfg.train.seed,
             target_fpr=decision.target_fpr,
         ))

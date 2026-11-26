@@ -74,7 +74,8 @@ class RDspotPolicy(DspotPolicy):
         self.eta = cfg.rdspot_eta
         self.per_day = max(1, self.depth // self.hour)
         self.week = int(cfg.peak_fence_days)
-        self.events: list[tuple[int, str]] = []
+        # (step, outcome, trigger): outcome "applied", "refused" or "skipped"; trigger "too_low" or "too_high"
+        self.events: list[tuple[int, str, str]] = []
         self._t = 0
         self._last_recal = 0
         self._current = float("nan")
@@ -91,7 +92,14 @@ class RDspotPolicy(DspotPolicy):
     @property
     def recalibrations(self) -> int:
         """Refits applied; `recal_s` is the time of every attempt, the refused and skipped ones too."""
-        return sum(why in ("too_low", "too_high") for _, why in self.events)
+        return sum(outcome == "applied" for _, outcome, _ in self.events)
+
+    @property
+    def recal_counts(self) -> dict:
+        """Every refit attempt counted by outcome and trigger: applied, refused (moved the threshold the wrong way) and
+        skipped (fewer than 10 peaks on the day), each for too low (raises) and too high (lowers)."""
+        return {f"{outcome}_{why}": sum(o == outcome and w == why for _, o, w in self.events)
+                for outcome in ("applied", "refused", "skipped") for why in ("too_low", "too_high")}
 
     @property
     def threshold_now(self) -> float:
@@ -162,8 +170,8 @@ class RDspotPolicy(DspotPolicy):
             else:
                 self._too_low()
 
-    def _refused(self) -> None:
-        self.events.append((self._t, "refused"))
+    def _refused(self, why: str) -> None:
+        self.events.append((self._t, "refused", why))
         self._last_recal = self._t
 
     # -- too low ------------------------------------------------------------
@@ -211,14 +219,14 @@ class RDspotPolicy(DspotPolicy):
         t = float(np.sort(relative)[int(self.init_quantile * len(relative))])
         peaks = list(relative[relative > t] - t)
         if len(peaks) < 10:
-            self.events.append((self._t, "skipped"))
+            self.events.append((self._t, "skipped", why))
             self._last_recal = self._t
             return
         g, s = fit_gpd(np.asarray(peaks))
         q = gpd_quantile(t, g, s, n=len(relative), n_peaks=len(peaks), risk=self.risk)
         new = q + float(np.mean(day[-self.depth:]))
         if (why == "too_low" and new <= self.threshold_now) or (why == "too_high" and new >= self.threshold_now):
-            return self._refused()
+            return self._refused(why)
         self._apply(day, peaks, t, len(relative), q, why)
 
     def _apply(self, window, peaks, t, n, q, why: str) -> None:
@@ -227,5 +235,5 @@ class RDspotPolicy(DspotPolicy):
         self.extreme_quantile = q
         self._s = 0.0
         self._last_recal = self._t
-        self.events.append((self._t, why))
+        self.events.append((self._t, "applied", why))
         print(f"    [R-DSPOT] step {self._t}: {why} -> threshold {self.threshold_now:.4f}")

@@ -2,6 +2,9 @@
 
 Use `python run_all.py --arm candi` to run only one arm.
 
+`MAIN_SEED` runs on every machine. The other `SEEDS` are the seed check (Subbab 3.5.6): they run only on
+`SEED_CHECK_MACHINES`, and PCA is left out of them, since its fit draws no random numbers.
+
 The run is a list of ARMS, one per adapter. Each arm runs its own scenarios on its own models and writes into the same
 folder per machine and model (`runs/<RUN_GROUP>/SMD/<machine>/<model>/`), so the frozen cells (S1, S3), which do not
 depend on the adapter, belong in one arm only; the other arms list just the cells that adapt.
@@ -21,11 +24,13 @@ from tsad.reporting import print_summary
 from tsad.utils import Logger
 
 PRESET = "thesis"
-RUN_GROUP = "thesis"            # folder under runs/; None keeps the preset's
-SEEDS = [2023]
+RUN_GROUP = "thesis_final"      # folder under runs/; None keeps the preset's. A new group: runs/thesis holds the pre-final runs
+MAIN_SEED = 2023
+SEEDS = [MAIN_SEED, 2024, 2025, 2026, 2027]
 MACHINES = ["1-1", "1-2", "1-3", "1-4", "1-5", "1-6", "1-7", "1-8",
             "2-1", "2-2", "2-3", "2-4", "2-5", "2-6", "2-7", "2-8", "2-9",
             "3-1", "3-2", "3-3", "3-4", "3-5", "3-6", "3-7", "3-8", "3-9", "3-10", "3-11"]   # all 28 SMD machines
+SEED_CHECK_MACHINES = ["1-1", "1-3", "1-8", "2-7"]   # one machine per kind of feature shift (Gambar 3.2 and 3.3)
 SET: dict = {}                        # overrides for every arm, e.g. {"train.epochs": 30}
 
 ADAPTIVE_MODELS = ["mlp", "usad"]
@@ -33,7 +38,8 @@ ADAPTIVE_MODELS = ["mlp", "usad"]
 ARMS = [
     # adapter "m2n2" | "candi" | "none"; scenarios among s1, s2, s3, s4_gate; models; set = this arm's overrides;
     # seeds (optional) = the SEEDS this arm runs under, all of them when absent
-    dict(tta="none", scenarios=["s1", "s3"], models=["pca", "isolation_forest"] + ADAPTIVE_MODELS, set={}),
+    dict(tta="none", scenarios=["s1", "s3"], models=["pca"], set={}, seeds=[MAIN_SEED]),
+    dict(tta="none", scenarios=["s1", "s3"], models=["isolation_forest"] + ADAPTIVE_MODELS, set={}),
     dict(tta="m2n2", scenarios=["s2", "s4_gate"], models=ADAPTIVE_MODELS, set={}),
     dict(tta="candi", scenarios=["s2", "s4_gate"], models=ADAPTIVE_MODELS, set={}),
 ]
@@ -41,12 +47,14 @@ ARMS = [
 
 def arm_config(arm: dict, seed: int):
     """The arm's `ExperimentConfig` for one seed: the preset with this file's variables folded in through the CLI's own
-    resolver. Each seed has its own tree, `runs/<RUN_GROUP>/seed<N>/<dataset>/...`."""
+    resolver. Each seed has its own tree, `runs/<RUN_GROUP>/seed<N>/<dataset>/...`. The main seed runs `MACHINES`, every
+    other seed `SEED_CHECK_MACHINES`."""
     sets = {**SET, **arm["set"]}
     if RUN_GROUP is not None:
         sets["run_group"] = f"{RUN_GROUP}/seed{seed}"
     args = argparse.Namespace(
-        preset=PRESET, scenario=",".join(arm["scenarios"]), machine=None, machines=",".join(MACHINES),
+        preset=PRESET, scenario=",".join(arm["scenarios"]), machine=None,
+        machines=",".join(MACHINES if seed == MAIN_SEED else SEED_CHECK_MACHINES),
         models=",".join(arm["models"]), seed=seed, tta=arm["tta"], detrend=None, target_fpr=None,
         overrides=[f"{path}={value}" for path, value in sets.items()], seeds=None,
     )

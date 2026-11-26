@@ -300,6 +300,9 @@ def run_streaming(
             update_ratio=model_stats.update_ratio,
             prediction_dyn=final_preds,
             threshold_trace=final_ths,
+            adaptation=({"stream": model_stats.seen, "stream_anomalous": model_stats.anomalous,
+                         "updated": model_stats.selected, "updated_anomalous": model_stats.contaminated}
+                        if tta_manager is not None else {}),
         ))
 
     return results

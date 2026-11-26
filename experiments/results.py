@@ -8,7 +8,10 @@ import pandas as pd
 from experiments.run_folder import read_metrics
 
 
-INT_COLUMNS = ["TP", "FP", "FN", "TN", "TTA updates", "Recalibrations"]
+INT_COLUMNS = ["TP", "FP", "FN", "TN", "TTA updates", "Recalibrations",
+               "Refits applied (too low)", "Refits applied (too high)", "Refits refused (too low)",
+               "Refits refused (too high)", "Refits skipped (too low)", "Refits skipped (too high)",
+               "Stream units", "Stream anomalous units", "Update units", "Update anomalous units"]
 
 
 class ResultCollector:

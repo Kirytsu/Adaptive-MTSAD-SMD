@@ -17,6 +17,21 @@ TIMING_COLUMNS = [
     "Threshold update time (us/timestep)", "Threshold update time (us/timestep) max",
     "Recalibrations", "Recalibration time (s)",
 ]
+# A refitting policy's attempts (`RDspotPolicy.recal_counts` key -> column): applied, refused and skipped, per trigger.
+# Too low raises the threshold, too high lowers it. NaN on a row whose policy does not refit.
+RECAL_COLUMNS = {
+    "applied_too_low": "Refits applied (too low)", "applied_too_high": "Refits applied (too high)",
+    "refused_too_low": "Refits refused (too low)", "refused_too_high": "Refits refused (too high)",
+    "skipped_too_low": "Refits skipped (too low)", "skipped_too_high": "Refits skipped (too high)",
+}
+# The adapting cells' unit counts (S2, S4-gate). The unit is the one the strategy gates in: a position of a window for
+# M2N2, a window for CANDI, so the counts and the ratios built on them compare only within one TTA method.
+ADAPTATION_COUNTS = {
+    "stream": "Stream units",                  # N: every unit the strategy judged
+    "stream_anomalous": "Stream anomalous units",   # N_a
+    "updated": "Update units",                 # U: the units the update learned from
+    "updated_anomalous": "Update anomalous units",  # U_a
+}
 
 
 class Evaluator:
@@ -38,6 +53,7 @@ class Evaluator:
         timing: dict | None = None,
         anomalies_trained_on: float = 0.0,
         update_ratio: float = 0.0,
+        adaptation: dict | None = None,
         seed: int = 0,
         target_fpr: float | None = None,
     ) -> dict:
@@ -82,10 +98,27 @@ class Evaluator:
             "Target FPR": self.target_fpr if target_fpr is None else target_fpr,
             "Anomaly contamination": _round(debug["Anomalies_Trained_On"], 4),
             "Update ratio": _round(debug["Update_Ratio"], 4),
+            **_adaptation_columns(adaptation or {}),
             **{col: _round((timing or {}).get(col, NAN), 4) for col in TIMING_COLUMNS},
+            **{col: (timing or {}).get(col, NAN) for col in RECAL_COLUMNS.values()},
         }
 
         return row
+
+
+def _adaptation_columns(counts: dict) -> dict:
+    """The adaptation counts and the three ratios beside "Anomaly contamination" (U_a / N_a) and "Update ratio" (U / N):
+    "Update anomaly share" U_a / U, "Normal update ratio" (U - U_a) / (N - N_a), and "Stream anomaly share" N_a / N, the
+    share an update that chose at random would carry. NaN where nothing adapts or a denominator is zero."""
+    n, n_a = counts.get("stream", NAN), counts.get("stream_anomalous", NAN)
+    u, u_a = counts.get("updated", NAN), counts.get("updated_anomalous", NAN)
+    ratio = lambda a, b: _round(a / b, 4) if np.isfinite(a) and np.isfinite(b) and b > 0 else NAN
+    return {
+        **{column: counts.get(key, NAN) for key, column in ADAPTATION_COUNTS.items()},
+        "Update anomaly share": ratio(u_a, u),
+        "Normal update ratio": ratio(u - u_a, n - n_a),
+        "Stream anomaly share": ratio(n_a, n),
+    }
 
 
 def _round(value, digits):

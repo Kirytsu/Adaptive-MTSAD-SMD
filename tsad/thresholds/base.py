@@ -82,6 +82,8 @@ class ThresholdPolicy:
     calibrate_s = 0.0
     recal_s = 0.0
     recalibrations = None
+    # A refitting policy's attempts by outcome and trigger (`RDspotPolicy.recal_counts`); None: it does not refit.
+    recal_counts = None
 
     def __init__(self, cfg: ThresholdConfig):
         self.cfg = cfg
