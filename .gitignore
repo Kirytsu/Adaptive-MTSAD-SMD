@@ -34,3 +34,6 @@ Thumbs.db
 
 # Local launcher: hard-coded machine path, pins the venv python for the GPU build of PyTorch
 /run_gpu.ps1
+
+# Agent instructions, local only
+/CLAUDE.md
