@@ -1,6 +1,6 @@
 """`--set path=value`: override one field of an `ExperimentConfig`, by dotted path.
 
-The path walks the dataclass tree (`threshold.ndt_pruning`) and the `models` dict by
+The path walks the dataclass tree (`threshold.pot_init_quantile`) and the `models` dict by
 detector name (`models.ae_lstm.params.hidden`); each step is resolved from the instance in
 hand, so a detector's params are checked against that detector's own class. The value is
 coerced by the target field's type hint: int, float, bool, str, Literal, Optional (`none`

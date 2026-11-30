@@ -66,7 +66,7 @@ def parse_args() -> argparse.Namespace:
         action="append",
         default=[],
         metavar="PATH=VALUE",
-        help="Override any config field by dotted path, e.g. threshold.ndt_pruning=0.05 or "
+        help="Override any config field by dotted path, e.g. threshold.pot_init_quantile=0.95 or "
              "models.ae_lstm.params.hidden=64. Repeatable; lists are comma-separated "
              "(scenarios=s1,s3). An unknown path or a bad value stops the run.",
     )

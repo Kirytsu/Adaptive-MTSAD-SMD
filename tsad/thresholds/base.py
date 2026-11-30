@@ -48,7 +48,7 @@ def is_quantile_name(name: str) -> bool:
 
 
 _DISPLAY_NAMES = {"pot": "POT", "best_f1": "Best F1", "dspot": "DSPOT", "rdspot": "R-DSPOT",
-                  "dspot_recal": "R-DSPOT", "peak_fence": "Peak fence", "ndt": "NDT"}   # dspot_recal: the name in older saved runs
+                  "dspot_recal": "R-DSPOT", "peak_fence": "Peak fence"}   # dspot_recal: the name in older saved runs
 
 
 def display_name(name: str) -> str:

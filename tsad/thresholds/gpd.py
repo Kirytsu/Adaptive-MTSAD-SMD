@@ -16,7 +16,7 @@ def fit_gpd(peaks: np.ndarray) -> tuple[float, float]:
     1774), the wrong sign for the exponential log-likelihood, so that candidate can beat the
     true optimum: on GPD(-0.2) data it returned gamma=0 where this fit recovers -0.21. The flipped sign makes
     the choice depend on the score units: with a peak mean above 1/e the candidate's value is positive and every
-    correct log-likelihood is negative, so gamma=0 always wins (`tests/test_ndt_dspot_against_reference.py`).
+    correct log-likelihood is negative, so gamma=0 always wins (`tests/test_dspot_against_reference.py`).
     SciPy's MLE is the correct estimate, not a copy of that behaviour. A degenerate fit falls back to the method of
     moments.
     """

@@ -8,7 +8,6 @@ One module per policy, reached by name through the registry. The false-alarm tar
     static.py    q99 and POT — calibrated once, frozen for the stream
     oracle.py    best_f1 — the labelled ceiling
     dspot.py     DSPOT — extreme value, drift removed
-    ndt.py       NDT — nonparametric, with pruning
     registry.py  name -> policy
 """
 from .base import ThresholdPolicy

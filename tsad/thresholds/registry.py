@@ -17,7 +17,6 @@ from .base import (  # noqa: F401  (quantile_name and is_quantile_name are re-ex
 from .dspot import DspotPolicy
 from .rdspot import RDspotPolicy
 from .fence import PeakFencePolicy
-from .ndt import NdtPolicy
 from .oracle import OraclePolicy
 from .static import PotPolicy, QuantilePolicy
 
@@ -28,7 +27,6 @@ POLICIES: dict[str, type[ThresholdPolicy]] = {
     "dspot": DspotPolicy,
     "rdspot": RDspotPolicy,
     "peak_fence": PeakFencePolicy,
-    "ndt": NdtPolicy,
 }
 
 

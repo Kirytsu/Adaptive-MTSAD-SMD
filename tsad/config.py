@@ -167,12 +167,11 @@ class ThresholdConfig:
 
     `target_fpr` is declared once, here: every policy that has a risk level (the plain
     quantile, POT, DSPOT) derives it from this one number, so the whole pipeline aims at
-    one false-positive rate. NDT has no such parameter — that exemption is a property of
-    the method, not an omission. The calibration batch is not here either — it is the
+    one false-positive rate. The calibration batch is not here either — it is the
     validation split.
     """
     static: list = field(default_factory=lambda: ["quantile", "pot", "best_f1"])
-    dynamic: list = field(default_factory=lambda: ["dspot", "ndt"])
+    dynamic: list = field(default_factory=lambda: ["dspot", "rdspot"])
     # Fraction of normal (calibration) scores a threshold is willing to let through. The
     # "quantile" policy takes its row name from it (0.01 -> "q99", 0.005 -> "q99.5"); an
     # explicit "q99" entry must match it exactly (`thresholds/registry.py`'s own check).
@@ -197,7 +196,7 @@ class ThresholdConfig:
     # validation scores at this level (0.05 is q95), where None keeps it at `target_fpr`. S4-gate: a second policy
     # of the same method with this risk gates the update, while the policy at `target_fpr` still makes the reported
     # predictions (None: one policy does both). A looser risk (larger) lowers the gate's threshold, so it rejects
-    # more windows from the update. NDT has no risk, so its S4 gate is the same policy either way.
+    # more windows from the update.
     gate_risk: Optional[float] = None
     # S4-gate: a policy of another method decides what the model learns, while `dynamic`'s policy makes the reported predictions
     # (`peak_fence` reports, `rdspot` gates). None: `gate_risk` applies.
@@ -214,28 +213,6 @@ class ThresholdConfig:
     # CANDI as well: the row's threshold, on window-mean scores, replaces CANDI's own curation threshold (as the streaming
     # threshold's call does in S4-gate). Off, CANDI's S2 is one stream under its own (100 - anomaly_ratio)th percentile.
     s2_gate_per_threshold: bool = False
-    # NDT: historical window h and pruning percentage p (Hundman et al. arXiv:1802.04431).
-    # Telemanom's own values are h 2100, batch 70, span 105, error buffer 100, p 0.13
-    # (`reference/telemanom/config.yaml`, `errors.py`); 2100 is 30 batches of 70 one-minute points.
-    # The window is telemanom's scaled by 1440/2100, one day of one-minute SMD rows (the sampling
-    # interval is inferred from a daily periodogram peak near 1440 samples, not stated in
-    # `reference/`); p is a ratio and stays 0.13, set on that data
-    # ground, not selected by test labels. The batch, the span and the error buffer are 60, one hour,
-    # so a window holds 24 batches where telemanom's holds 30. A window of 60 with
-    # a buffer of 60 flags nothing (the buffer pads the whole window, past the half-window guardrail);
-    # the S3 sweeps had F1 flat from window 1440 to 720 and falling below it. The values count
-    # scores in the stream NDT is fed: at `stride_test` 1 that is one score per row for every
-    # detector; with tiled windows a "window"-resolution detector (PCA, Isolation Forest)
-    # gives one score per `stride_test` timesteps, which the values do not account for.
-    ndt_window: int = 1440
-    ndt_pruning: float = 0.13
-    # EWMA span for NDT's error smoothing (telemanom's `smoothing_perc` of the window would be 72).
-    ndt_smoothing_span: int = 60
-    # How often the threshold is re-searched (every `ndt_batch_size` points, not every point),
-    # and how far a flagged point's sequence is padded before pruning (`error_buffer`): the
-    # roles of telemanom's `batch_size` and `error_buffer` (`telemanom/errors.py`).
-    ndt_batch_size: int = 60
-    ndt_error_buffer: int = 60
     score_norm: Optional[Literal["zscore", "minmax"]] = None
 
 

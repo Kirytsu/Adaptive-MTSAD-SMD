@@ -23,7 +23,7 @@ from tsad.reporting.figures import plot_threshold_comparison, threshold_scores  
 CONSTANTS = ["q95", "POT", "Best F1"]   # the S1 rows' Threshold values
 STREAMING = {"DSPOT": "s3_dspot", "R-DSPOT": "s3_rdspot"}
 OLD_NAMES = {"s3_rdspot": "s3_dspot_recal"}   # folder name in older runs
-MODEL_NAMES = {"mlp": "MLP", "usad": "USAD", "pca": "PCA", "lstm_ae": "LSTM-AE"}
+MODEL_NAMES = {"mlp": "MLP", "usad": "USAD", "pca": "PCA", "isolation_forest": "Isolation Forest", "lstm_ae": "LSTM-AE"}
 
 
 def build(folder, machine, model):

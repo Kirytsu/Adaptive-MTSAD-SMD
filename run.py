@@ -8,7 +8,7 @@ Examples:
     python run.py                                        # uses configs/thesis.py
     python run.py --preset thesis --scenario s1,s3 --machine 3-4
     python run.py --preset thesis --models lstm_ae,usad
-    python run.py --set train.epochs=1 --set threshold.ndt_pruning=0.05
+    python run.py --set train.epochs=1 --set threshold.pot_init_quantile=0.95
 """
 from __future__ import annotations
 

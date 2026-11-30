@@ -4,7 +4,7 @@ Input shift: every validation and test day against the days the models are fit o
 train), `tsad/analysis/shift.py::screen_periods`. Score shift: a detector's S1 score on normal test windows against
 its validation scores, `score_shift`. Nothing is refit; the scores are the run's `raw_scores_s1_<model>.npz`.
 
-Writes under `runs/shift_paper/`:
+Writes under `runs/<--out>/` (default `runs/shift_paper/`):
   index.csv              one row per machine: the input novel days, each model's class and the figure file
   scores.csv             the score check per machine and model
   fig_00_overview.png    every machine and check on one page
@@ -37,9 +37,10 @@ def main():
     p.add_argument("--run", default="thesis/seed2023", help="run folder under runs/ holding SMD/<machine>/<model>/")
     p.add_argument("--model", default="mlp", choices=sorted(MODELS), help="reference model for the score panel")
     p.add_argument("--machine", default=",".join(MACHINES))
+    p.add_argument("--out", default="shift_paper", help="output folder under runs/")
     args = p.parse_args()
     val_fraction = load_preset("thesis").preprocess.val_fraction
-    run, out = RUNS_DIR / args.run / "SMD", RUNS_DIR / "shift_paper"
+    run, out = RUNS_DIR / args.run / "SMD", RUNS_DIR / args.out
     out.mkdir(parents=True, exist_ok=True)
     rows, score_rows = [], []
     for k, machine in enumerate(args.machine.split(","), start=1):

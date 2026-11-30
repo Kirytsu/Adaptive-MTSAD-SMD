@@ -41,12 +41,12 @@ def scenario_name(label):
     }.get(base, str(label))
 
 
-THRESHOLD_NAMES = {"pot": "POT", "q95": "q95", "best_f1": "Best F1"}
+THRESHOLD_NAMES = {"pot": "POT", "q95": "q95", "best_f1": "Oracle threshold"}   # display only, metrics.csv keeps "Best F1"
 
 
 def policy_name(meta):
     """The threshold policy of a cell for a legend or title: the streaming one from the scenario label
-    ("S3+DYN_RDSPOT" -> "R-DSPOT"), else the static one from `threshold_name` (q95, POT, Best F1), else ""."""
+    ("S3+DYN_RDSPOT" -> "R-DSPOT"), else the static one from `threshold_name` (q95, POT, Oracle threshold), else ""."""
     _, *parts = str(meta.get("scenario", "")).upper().split("+")
     dyn = next((p[len("DYN_"):] for p in parts if p.startswith("DYN_")), "")
     if dyn:
@@ -75,7 +75,7 @@ def set_head(fig, title, detail="", extra=""):
     fig.get_layout_engine().set(rect=(0, 0, 1, 1 - (0.5 + 0.24 * len(lines)) / h))
 
 
-LEGEND_ORDER = ["Segmen Anomali", "Akhir Validasi", "q95", "POT", "Best F1", "DSPOT", "R-DSPOT", "Threshold",
+LEGEND_ORDER = ["Segmen Anomali", "Akhir Validasi", "q95", "POT", "Oracle threshold", "DSPOT", "R-DSPOT", "Threshold",
                 "Skor pengujian (tanpa adaptasi)", "Skor pengujian (dengan adaptasi)",
                 "True Positive", "False Positive", "False Negative"]
 
@@ -88,8 +88,18 @@ def _finish_timeline(ax, fig, val, top, bottom, n_val, n_test, title, detail, ex
     # Reconstruction errors are heavy-tailed, so the axis is always symlog: linear below the
     # 90th percentile of the validation scores, logarithmic above it.
     ref = val if len(val) else np.zeros(1)
-    ax.set_yscale('symlog', linthresh=max(float(np.quantile(ref, 0.9)), 1e-12), linscale=2)
+    linthresh = max(float(np.quantile(ref, 0.9)), 1e-12)
+    ax.set_yscale('symlog', linthresh=linthresh, linscale=2)
+    # `bottom` is the lowest score. A bounded score that never comes near 0 (Isolation Forest, PCA) starts the
+    # axis just under its lowest value, so the empty band from 0 does not squash the curve.
+    lifted = bottom > 0.25 * linthresh
+    bottom = 0.95 * bottom if lifted else min(0.0, bottom)
     ax.set_ylim(bottom, top)
+    if lifted:   # the default symlog ticks leave a range of under two decades almost unlabelled
+        from matplotlib.ticker import MaxNLocator, NullLocator, ScalarFormatter
+        ax.yaxis.set_major_locator(MaxNLocator(nbins=6))
+        ax.yaxis.set_major_formatter(ScalarFormatter())
+        ax.yaxis.set_minor_locator(NullLocator())
     ax.set_xlabel("Timestep", fontsize=11)
     ax.set_ylabel("Skor anomali (log scale)", fontsize=11)
     ax.tick_params(labelsize=10)
@@ -137,7 +147,7 @@ def plot_score_timeline(score_val, score_test, label_test, threshold, meta=None,
     elif threshold is not None and 0 <= threshold <= 3 * top:
         top = max(top, float(threshold))
     top *= 1.15
-    bottom = min(0.0, float(full_scores.min()))
+    bottom = float(full_scores.min())
     n_clipped = int(np.sum(full_scores > top))
 
     # 1. Ground-truth shading (test region only -- labels exist there)
@@ -226,7 +236,7 @@ def plot_adaptation_timeline(score_val, score_test, score_baseline, label_test, 
         ax.axhline(threshold, color='black', linewidth=1.8, alpha=0.9,
                    label=policy_name(meta) or 'Threshold', zorder=4)
         top = max(top, float(threshold))
-    _finish_timeline(ax, fig, val, top * 1.15, min(0.0, float(every.min())), n_val, n_test,
+    _finish_timeline(ax, fig, val, top * 1.15, float(every.min()), n_val, n_test,
                      "Skor Anomali dengan TTA", run_title(meta))
     return fig
 
@@ -324,7 +334,7 @@ def run_visual_suite(anomaly_score, label, prediction, threshold, meta=None,
     rate = float(np.mean(prediction[valid])) if valid.any() else 0.0
     precision = tp / (tp + fp) if tp + fp else 0.0
     f1, f1c = threshold_scores(label, prediction)
-    meta["result"] = f"Alarm rate {rate:.2%} | Precision {precision:.3f} | F1 {f1:.3f} | F1-C {f1c:.3f}"
+    meta["result"] = f"Alarm rate {rate:.2%} | Precision {precision:.3f} | F1 {f1:.3f} | Composite F-score {f1c:.3f}"
     meta["prediction"] = prediction
 
     # 2. The one score-versus-time figure
@@ -378,7 +388,7 @@ THRESHOLD_STYLE = {"q95": "#424242", "POT": "#6A1B9A", "Best F1": "#EF6C00",
 
 def plot_threshold_comparison(score_val, score_test, label_test, thresholds, scores, meta=None):
     """One machine and model in the score timeline's layout: validation then test scores with every threshold drawn
-    over them as a solid line, and each threshold's F1 and F1-C (composite F-score) in its legend entry. `thresholds`
+    over them as a solid line, and each threshold's F1 and composite F-score in its legend entry. `thresholds`
     maps a name in `THRESHOLD_STYLE` to a constant (a line) or an array the length of the test scores (a step line);
     `scores` maps the name to `(F1-score, Composite F-score)`. The legend reads in three columns: the markings, the
     static thresholds, the dynamic ones. Returns the `Figure`, or `None` when there is nothing to plot."""
@@ -409,7 +419,7 @@ def plot_threshold_comparison(score_val, score_test, label_test, thresholds, sco
     lines = {}
     for name, value in thresholds.items():
         f1, comp = scores[name]
-        label = f"{name} (F1 {f1:.3f}, F1-C {comp:.3f})"
+        label = f"{THRESHOLD_NAMES.get(name.lower().replace(' ', '_'), name)} (F1 {f1:.3f}, composite F-score {comp:.3f})"
         if np.ndim(value) == 0:
             lines[name] = ax.axhline(float(value), color=THRESHOLD_STYLE[name], linewidth=1.6, label=label, zorder=4)
             if float(value) <= 3 * top:
@@ -422,6 +432,6 @@ def plot_threshold_comparison(score_val, score_test, label_test, thresholds, sco
     column = lambda items: (items + [blank] * 3)[:3]
     handles = (column(markings) + column([lines[n] for n in ("q95", "POT", "Best F1") if n in lines])
                + [lines[n] for n in ("DSPOT", "R-DSPOT") if n in lines])
-    _finish_timeline(ax, fig, val, top * 1.15, min(0.0, float(every.min())), n_val, n_test,
+    _finish_timeline(ax, fig, val, top * 1.15, float(every.min()), n_val, n_test,
                      "Perbandingan Threshold", run_title(meta or {}), handles=handles)
     return fig

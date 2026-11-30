@@ -16,7 +16,7 @@ from tsad.thresholds.base import display_name
 
 def artifact_name(scenario_label: str, threshold_method: str) -> str:
     """The flat folder of one result inside its model's folder: `<scenario>[_<adapter>]_<threshold>`, lowercased.
-    `S1`/`q95` -> `s1_q95`; `S2+M2N2`/`q95` -> `s2_m2n2_q95`; `S3+DYN_DSPOT` -> `s3_dspot`; `S4-GATE+DYN_NDT+CANDI` -> `s4_candi_ndt`.
+    `S1`/`q95` -> `s1_q95`; `S2+M2N2`/`q95` -> `s2_m2n2_q95`; `S3+DYN_DSPOT` -> `s3_dspot`; `S4-GATE+DYN_RDSPOT+CANDI` -> `s4_candi_rdspot`.
     The adapter is part of the name, so one folder holds every adapter's cells and the frozen S1/S3 exist once."""
     parts = scenario_label.lower().replace(" ", "").split("+")
     scenario = parts[0].replace("-gate", "")
@@ -28,7 +28,7 @@ def artifact_name(scenario_label: str, threshold_method: str) -> str:
 
 def split_label(scenario_label: str) -> tuple[str, str, str]:
     """A cell label's parts as the metrics columns show them: `S2+M2N2` -> ("S2", "M2N2", ""), `S3+DYN_RDSPOT` ->
-    ("S3", "None", "rdspot"), `S4-GATE+DYN_NDT+CANDI` -> ("S4", "CANDI", "ndt"). The last is the dynamic policy's name, "" if none."""
+    ("S3", "None", "rdspot"), `S4-GATE+DYN_RDSPOT+CANDI` -> ("S4", "CANDI", "rdspot"). The last is the dynamic policy's name, "" if none."""
     base, *parts = scenario_label.upper().replace(" ", "").split("+")
     dynamic = next((p[len("DYN_"):].lower() for p in parts if p.startswith("DYN_")), "")
     adapter = next((p for p in parts if not p.startswith("DYN_")), "None")
