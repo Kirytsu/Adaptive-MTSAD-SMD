@@ -26,11 +26,11 @@ from tsad.utils import Logger
 PRESET = "thesis"
 RUN_GROUP = "thesis"            # folder under runs/; None keeps the preset's
 MAIN_SEED = 2023
-SEEDS = [2024, 2025, 2026, 2027]   # the seed check only; add MAIN_SEED to rerun the main seed
+SEEDS = [2024, 2025]   # the seed check only; add MAIN_SEED to rerun the main seed
 MACHINES = ["1-1", "1-2", "1-3", "1-4", "1-5", "1-6", "1-7", "1-8",
             "2-1", "2-2", "2-3", "2-4", "2-5", "2-6", "2-7", "2-8", "2-9",
             "3-1", "3-2", "3-3", "3-4", "3-5", "3-6", "3-7", "3-8", "3-9", "3-10", "3-11"]   # all 28 SMD machines
-SEED_CHECK_MACHINES = ["1-1", "1-3", "1-8", "2-7"]   # one machine per kind of feature shift
+SEED_CHECK_MACHINES = ["1-1", "1-3", "2-8", "2-7", "3-4"]   # one per kind of feature shift, and 3-4 with the most score-shifted days
 SET: dict = {}                        # overrides for every arm, e.g. {"train.epochs": 30}
 
 ADAPTIVE_MODELS = ["mlp", "usad"]

@@ -33,7 +33,7 @@ from tsad.config import RUNS_DIR  # noqa: E402
 from experiments.run_folder import read_metrics  # noqa: E402
 from tsad.reporting import compare as cmp  # noqa: E402
 
-CHECK_MACHINES = ["1-1", "1-3", "1-8", "2-7"]   # one machine per kind of feature shift
+CHECK_MACHINES = ["1-1", "1-3", "2-8", "2-7", "3-4"]   # one per kind of feature shift, and 3-4 with the most score-shifted days
 SUPPORT = {   # the supporting metrics of each RQ
     "RQ 1": ["F1-score", "FPR", "AUPRC"],
     "RQ 3": ["F1-score", "FPR", "Event recall", "Detection delay (min)"],
