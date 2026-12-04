@@ -57,7 +57,7 @@ DETECTORS = {
     "mlp": ("MLP", _mlp, "seq", (), MLPParams),
     "ae_lstm": ("LSTM-AE", _ae_lstm, "seq", ("lstm_ae",), LSTMAEParams),
     "ae_gru": ("GRU-AE", _ae_gru, "seq", (), GRUAEParams),
-    # USAD reads the configured scaler like the rest of the thesis grid.
+    # USAD reads the configured scaler like the rest of the main grid.
     "usad": ("USAD", _usad, "seq", (), USADParams),
     # This project's own nine-statistic summary (`tsad/data/features.py`) — neither
     # reference engineers features. Kept only as a labelled ablation, never the default

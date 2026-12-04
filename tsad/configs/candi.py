@@ -1,6 +1,6 @@
 """CANDI's setting: the CANDI paper's SMD reproduction (Kim et al., arXiv 2604.01845, AAAI 2026): Tables 1, 2 and 7
 on SMD_1-7, 1-8, 2-1, 2-4 and 3-2, MLP backbone, window 10, stride 1, batch 256, alphas 0.5, 1
-and 5. Never the thesis grid, which uses one setting for every machine.
+and 5. Never the main grid, which uses one setting for every machine.
 
 AUROC and AUPRC decide pass or fail; F1 is reported beside the paper's value. Where the paper states
 a setting the preset follows it (pretraining Adam at lr 1e-3, cosine schedule, 30 epochs, last 20%
@@ -61,7 +61,7 @@ PAPER_TABLE2_ALPHA5 = {
 def _base(machine: str, seed: int, alpha: float) -> ExperimentConfig:
     return ExperimentConfig(
         # Own folder under `runs/`, one per alpha and seed, so a reproduction never shares paths
-        # with the thesis cells (`runs/SMD/<machine>/mlp/...`).
+        # with the main cells (`runs/SMD/<machine>/mlp/...`).
         run_group=f"repro_candi/alpha{alpha:g}_seed{seed}",
         data=DataConfig(dataset="SMD", machines=[machine]),
         preprocess=PreprocessConfig(window=WINDOW, stride_train=STRIDE, stride_test=STRIDE,
@@ -74,7 +74,7 @@ def _base(machine: str, seed: int, alpha: float) -> ExperimentConfig:
         # this recipe's target.
         train=TrainConfig(batch_size=BATCH, epochs=30, lr=1e-3, weight_decay=1e-4, seed=seed,
                           patience=None, optimizer="adam", lr_schedule="candi", best_every=5),
-        # Detrending off: the config default turns it on for the thesis grid.
+        # Detrending off: the config default turns it on.
         tta=TTAConfig(method="candi", enabled=False, detrend=False),
         # F1 is taken at `np.percentile(val_scores, 100 - alpha)` (`reference/CANDI/threshold.py:32`);
         # the quantile policy reads `1 - target_fpr`.

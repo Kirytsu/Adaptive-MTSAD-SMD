@@ -1,4 +1,4 @@
-"""The thesis's scenario comparisons on the per-machine rows of `metrics.csv`.
+"""The scenario comparisons on the per-machine rows of `metrics.csv`.
 
 A comparison sets one cell (scenario, adapter, threshold) of one model against its comparator cell, machine by machine:
 
@@ -73,7 +73,7 @@ class Comparison:
 
 
 def confirmatory() -> list[Comparison]:
-    """The 24 comparisons that answer RQ 1, 3 and 4, in the order the thesis tables list them."""
+    """The 24 comparisons that answer RQ 1, 3 and 4, in the order the result tables list them."""
     rq1 = [Comparison("RQ 1", m, Cell("S2", a, t), Cell("S1", "None", t))
            for m in ADAPTIVE_MODELS for a in ADAPTERS for t in STATIC]
     rq3 = [Comparison("RQ 3", m, Cell("S3", "None", t), Cell("S1", "None", "POT"))
@@ -235,7 +235,7 @@ def s1_cells() -> list[tuple[str, Cell]]:
 
 
 def every_cell() -> list[tuple[str, Cell]]:
-    """Every cell the thesis runs, model by model."""
+    """Every cell of the main grid, model by model."""
     out = []
     for m in ALL_MODELS:
         out += [(m, Cell("S1", "None", t)) for t in STATIC] + [(m, Cell("S3", "None", t)) for t in DYNAMIC]

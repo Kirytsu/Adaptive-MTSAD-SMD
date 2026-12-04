@@ -21,7 +21,7 @@ class DspotPolicy(ThresholdPolicy):
     where `W` holds the last `d` values judged normal, so the reported threshold is
     `extreme_quantile + mean(W)` and follows a drifting stream.
 
-    Parameters as the thesis runs use them (`configs/thesis.py`): initial quantile 0.95
+    Parameters as `configs/thesis.py` sets them: initial quantile 0.95
     (`pot_init_quantile`), risk 0.01 (`target_fpr`), depth 1440 (`dspot_depth`, one day of SMD minutes). Calibrated on the validation
     split only; the initial threshold t is never refreshed on the stream.
 

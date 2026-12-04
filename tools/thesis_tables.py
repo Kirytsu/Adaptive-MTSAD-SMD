@@ -1,4 +1,4 @@
-"""The thesis's result tables from a finished run, one CSV each (Bab 4), into `runs/<run-group>/analysis/`.
+"""The result tables from a finished run, one CSV each, into `runs/<run-group>/analysis/`.
 
 Reads every `runs/<run-group>/seed<N>/SMD/<machine>/<model>/metrics.csv`. The tables on all 28 machines are at
 `--main-seed`; the seed check reads every seed on the `--check-machines`. `--shift-index` is `tools/shift_figures.py`'s
@@ -33,8 +33,8 @@ from tsad.config import RUNS_DIR  # noqa: E402
 from experiments.run_folder import read_metrics  # noqa: E402
 from tsad.reporting import compare as cmp  # noqa: E402
 
-CHECK_MACHINES = ["1-1", "1-3", "1-8", "2-7"]   # the four machines of Gambar 3.2 and 3.3, one per kind of feature shift
-SUPPORT = {   # Tabel 3.11: the supporting metrics of each RQ
+CHECK_MACHINES = ["1-1", "1-3", "1-8", "2-7"]   # one machine per kind of feature shift
+SUPPORT = {   # the supporting metrics of each RQ
     "RQ 1": ["F1-score", "FPR", "AUPRC"],
     "RQ 3": ["F1-score", "FPR", "Event recall", "Detection delay (min)"],
     "RQ 4": ["F1-score", "FPR", "AUPRC", "Event recall", "Detection delay (min)"],

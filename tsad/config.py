@@ -10,7 +10,7 @@ This module defines:
      and assign it to a module-level `cfg` variable; `run.py` imports the
      chosen preset and passes `cfg` into the pipeline.
 
-The dataclass defaults are the thesis grid's values, so `configs/baseline.py` lists only
+The dataclass defaults are the main grid's values, so `configs/baseline.py` lists only
 what deviates from them; the reproduction presets state everything they need themselves.
 
 There is no JSON, no environment-variable bridge, no per-model `config.json`,
@@ -77,7 +77,7 @@ class TrainConfig:
     lr: float = 1e-3
     weight_decay: float = 0.0   # M2N2 sets L2_reg: 0
     seed: int = 2023            # the first of 2023/2024/2025
-    # CANDI's pretraining recipe, off by default (the thesis grid trains with AdamW at a flat lr).
+    # CANDI's pretraining recipe, off by default (the default trains with AdamW at a flat lr).
     # "adam" is `torch.optim.Adam`, whose weight decay is L2 added to the gradient, where AdamW
     # decouples it (`reference/CANDI/models/optimizer.py:17-22`).
     optimizer: Literal["adamw", "adam"] = "adamw"
@@ -108,7 +108,7 @@ class TTAConfig:
     lr: float = 0.01
     # M2N2's test-time normalization. Switchable independently of `enabled`, because the
     # ablation that motivates it is the 2x2 of detrend against adaptation.
-    # On for the thesis grid: M2N2 Table 3 shows adaptation is weaker without it (2-1: TTA alone
+    # On by default: M2N2 Table 3 shows adaptation is weaker without it (2-1: TTA alone
     # AUROC 0.689, detrend alone 0.749, both 0.764).
     # Only the cells that adapt feed it (S2, S4-gate); S3 streams a threshold over frozen
     # weights and scores the stream exactly as S1 does.
@@ -220,7 +220,7 @@ class ThresholdConfig:
 class ModelParams:
     """Base of every detector's own hyperparameters. The training settings (epochs, batch
     size, lr, weight decay, seed) are `TrainConfig`, shared by all detectors, and are not
-    repeated in these. Each subclass's defaults are the thesis grid's values."""
+    repeated in these. Each subclass's defaults are the main grid's values."""
 
 
 @dataclass(frozen=True)
@@ -285,7 +285,7 @@ class ExperimentConfig:
     threshold: ThresholdConfig = field(default_factory=ThresholdConfig)
     scenarios: list = field(default_factory=lambda: ["s1"])
     # A sub-folder of `runs/` this config's runs go under, so a run that must not share paths with
-    # the thesis cells (the reproduction presets) has its own. Empty: `runs/<dataset>/<machine>/...`.
+    # the main cells (the reproduction presets) has its own. Empty: `runs/<dataset>/<machine>/...`.
     run_group: str = ""
     # How scores are produced and matched to labels, for every detector in the run. "per_position": each detector
     # at its own grain (a timestep detector one score per window position, a window detector one per window),

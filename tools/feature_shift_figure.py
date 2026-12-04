@@ -1,4 +1,4 @@
-"""BAB 3 figures, each for one landscape page: the input-shift heatmap alone (daily feature means in fit standard deviations over fit | validation | test
+"""Feature-shift figures, each for one landscape page: the input-shift heatmap alone (daily feature means in fit standard deviations over fit | validation | test
 days) for two machines per figure, side by side, with one shared colour bar. The grid is `tsad/analysis/shift.py::screen_periods`
 on the raw features, the same grid as panel (a) of `tools/shift_figures.py`; no model is trained or read.
 

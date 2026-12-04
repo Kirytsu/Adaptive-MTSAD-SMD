@@ -10,8 +10,8 @@ from .base import ThresholdPolicy, quantile_threshold
 
 
 class OraclePolicy(ThresholdPolicy):
-    """The labelled ceiling: the threshold maximising the composite F-score, the metric the
-    thesis reports (point precision with point-adjusted recall, `tsad/evaluation/metrics.py`).
+    """The labelled ceiling: the threshold maximising the composite F-score, the reported
+    metric (point precision with point-adjusted recall, `tsad/evaluation/metrics.py`).
 
     Calibrated on the test split with its labels, which is the leak that makes it a
     ceiling rather than a method. It is the one policy that cannot use the validation

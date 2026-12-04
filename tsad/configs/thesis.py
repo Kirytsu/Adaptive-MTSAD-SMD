@@ -1,4 +1,4 @@
-"""Our setting: what the thesis runs, independent of which machines, models or seed a run picks (those are set in `run_all.py`).
+"""The main experiment setting, independent of which machines, models or seed a run picks (those are set in `run_all.py`).
 
   - pretraining is CANDI's recipe (Adam with L2 weight decay 1e-4, 5-epoch warm-up then cosine, 30 epochs, best validation
     epoch checked every 5);

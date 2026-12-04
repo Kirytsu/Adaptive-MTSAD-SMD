@@ -2,7 +2,7 @@
 
 Use `python run_all.py --arm candi` to run only one arm.
 
-`MAIN_SEED` runs on every machine. The other `SEEDS` are the seed check (Subbab 3.5.6): they run only on
+`MAIN_SEED` runs on every machine. The other `SEEDS` are the seed check: they run only on
 `SEED_CHECK_MACHINES`, and PCA is left out of them, since its fit draws no random numbers.
 
 The run is a list of ARMS, one per adapter. Each arm runs its own scenarios on its own models and writes into the same
@@ -26,11 +26,11 @@ from tsad.utils import Logger
 PRESET = "thesis"
 RUN_GROUP = "thesis"            # folder under runs/; None keeps the preset's
 MAIN_SEED = 2023
-SEEDS = [2024, 2025, 2026, 2027]   # the seed check only: MAIN_SEED is already in runs/thesis/seed2023; add it back to rerun it
+SEEDS = [2024, 2025, 2026, 2027]   # the seed check only; add MAIN_SEED to rerun the main seed
 MACHINES = ["1-1", "1-2", "1-3", "1-4", "1-5", "1-6", "1-7", "1-8",
             "2-1", "2-2", "2-3", "2-4", "2-5", "2-6", "2-7", "2-8", "2-9",
             "3-1", "3-2", "3-3", "3-4", "3-5", "3-6", "3-7", "3-8", "3-9", "3-10", "3-11"]   # all 28 SMD machines
-SEED_CHECK_MACHINES = ["1-1", "1-3", "1-8", "2-7"]   # one machine per kind of feature shift (Gambar 3.2 and 3.3)
+SEED_CHECK_MACHINES = ["1-1", "1-3", "1-8", "2-7"]   # one machine per kind of feature shift
 SET: dict = {}                        # overrides for every arm, e.g. {"train.epochs": 30}
 
 ADAPTIVE_MODELS = ["mlp", "usad"]
@@ -62,7 +62,7 @@ def arm_config(arm: dict, seed: int):
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run the configured thesis experiment arms.")
+    parser = argparse.ArgumentParser(description="Run the configured experiment arms.")
     parser.add_argument("--arm", choices=sorted({arm["tta"] for arm in ARMS}),
                         help="Run only the selected adapter arm.")
     selected_arms = ARMS

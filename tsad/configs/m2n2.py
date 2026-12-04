@@ -13,12 +13,12 @@ from tsad.config import (
     PCAParams, USADParams,
 )
 
-# Every other value is the dataclass default in `tsad/config.py`, which is the thesis grid;
+# Every other value is the dataclass default in `tsad/config.py`, which is the main grid;
 # each detector's own hyperparameters are the defaults of its params dataclass.
 cfg = ExperimentConfig(
     scenarios=["s1", "s3"],
     models={
-        # Comparison only (`--models mlp`/`--models ae_gru` turns them on): the thesis
+        # Comparison only (`--models mlp`/`--models ae_gru` turns them on): the main grid
         # adapts USAD and LSTM-AE.
         "mlp":              ModelConfig(enabled=False, params=MLPParams()),
         "ae_lstm":          ModelConfig(params=LSTMAEParams()),
