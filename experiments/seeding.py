@@ -13,5 +13,5 @@ def seed_everything(seed: int) -> None:
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
-        # A known source of GPU nondeterminism, kept as it was so GPU numbers do not move.
+        # cuDNN autotuning: faster, but GPU results can vary slightly between runs.
         torch.backends.cudnn.benchmark = True
