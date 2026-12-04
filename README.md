@@ -45,8 +45,8 @@ the difference comes only from the updates during the stream. The oracle thresho
 |---|---|---|
 | PCA | 0.25 of the variance kept (1–2 components of 380), PyOD score | TSB-AD entry |
 | Isolation Forest | 25 trees, 256 samples per tree, 80% of the features per tree | 25 and 0.8 from TSB-AD; 256 from Liu et al. (2008) |
-| MLP autoencoder | 380 → 190 → 95 → 128 → 95 → 190 → 380, ReLU; Adam 1e-3, weight decay 1e-4, batch 256, 5-epoch warm-up then cosine, 30 epochs, MSE; the checkpoint with the lowest validation MSE among epochs 5, 10, …, 30 | M2N2's architecture, CANDI's training recipe |
-| USAD | latent 38, sigmoid decoder, α 0.1, β 0.9; two Adam 1e-3, weight decay 1e-4, batch 256, 30 epochs; the epoch with the lowest training loss | latent 38 from Audibert et al. (2020); α, β and the epoch rule from M2N2 |
+| MLP autoencoder | 380 → 190 → 95 → 128 → 95 → 190 → 380, ReLU, linear output; Adam 1e-3, weight decay 1e-4, batch 256, 5-epoch warm-up then cosine, 30 epochs, MSE; the checkpoint with the lowest validation MSE among epochs 5, 10, …, 30 | M2N2's architecture, CANDI's training recipe |
+| USAD | latent 38, sigmoid decoder, α 0.1, β 0.9; two Adam 1e-3, weight decay 1e-4, flat learning rate, batch 256, 30 epochs; the epoch with the lowest training loss | latent 38 from Audibert et al. (2020); α, β and the epoch rule from M2N2 |
 
 PCA and Isolation Forest cannot be adapted by gradient, so they run in S1 and S3 only. Every model is trained with seed
 2023, except in the seed check. An LSTM autoencoder is also in the library and the preset but is not part of the thesis
@@ -61,7 +61,7 @@ starting state, updated during the stream.
 |---|---|
 | q95 | 95th percentile of the validation scores (CANDI's α = 5) |
 | POT | initial level at the 95th percentile, risk q = 0.01; GPD fitted by SciPy's numerical MLE; falls back to the 99th percentile below 10 peaks |
-| DSPOT | same initial level and risk as POT, drift depth d = 1440 (one day of minutes) (Siffer et al., 2017) |
+| DSPOT | same initial level and risk as POT, drift depth d = 1440 (one day of minutes) (Siffer et al., 2017); calibrated on the relative scores (each score minus the mean of the d before it), so it needs at least d + 20 validation scores; the threshold stays at the initial level u below 10 peaks |
 | R-DSPOT | DSPOT plus an hourly CUSUM and a daily refit (below) |
 | Oracle F1-C, oracle F1 | the single static threshold on the S1 scores with the best F1-C or F1-score on the test labels; S1 only, an empirical ceiling, not usable in practice |
 
@@ -75,8 +75,11 @@ refitted, and on which data:
   end of every hour: c ← max(0, c + λ(a − π)). Here a = 1 when the hour held a near alarm, an alarm whose excess stays
   inside the far-out fence Q3 + 3 IQR of the current peaks. π is the validation share of alarm hours, with Laplace's
   rule of succession, and λ = 0.1. This can only raise the threshold.
-- **Triggers**, checked at most once a day:
-  - *Too low*: every hourly median of the last day is above that hour's threshold.
+- **Triggers**, checked at the end of an hour once 24 hours are stored and at least a day has passed since the last
+  refit, rejection or skip. A last day without alarms checks *too high*; otherwise *too low* is checked.
+  - *Too low*: every hourly median of the last day is above that hour's threshold. Before the refit, far-out alarm hours
+    are dropped: an hour whose peak excess is above the far-out fence of all alarm hours' excesses (with at least 4
+    alarm hours), or whose median is above the far-out fence of the 24 hourly medians.
   - *Too high*: the last day had no alarm, its median is below the previous days in a 7-day memory, and the threshold
     sits above max(day max, P7) + 3 IQR(day). P7 is the highest daily peak of the 7 days within median + 3 × 1.4826 ×
     MAD (Hampel identifier, Leys et al., 2013).
@@ -127,19 +130,26 @@ Every metric is computed on the test windows (stride 1, the "any" label), withou
 - **R-DSPOT:** refits applied, rejected and skipped, by trigger direction.
 - **Compute:** training, validation, inference, TTA, threshold-update and refit times.
 
-Comparisons are paired per machine. Each scenario is tested on F1-score against its comparator with a two-sided
-Wilcoxon signed-rank test, Holm-corrected within each group of 8 comparisons (α = 0.05). AUPRC is also tested where TTA
-is involved (S2 against S1, S4 against S2). The other metrics are reported as median differences and the number of
-machines that improved, worsened or stayed the same. The per-machine selection effect is estimated as
-Δ(S4, S2-POT) − Δ(S3, S1-POT).
+Each configuration's performance is reported as the mean over the 28 machines. Comparisons are paired per machine, with
+the sign of FPR and detection delay flipped so that a positive difference always favours the scenario. Each scenario is
+tested on F1-score and on F1-C against its comparator with a two-sided Wilcoxon signed-rank test (SciPy's `wilcoxon`),
+Holm-corrected within each group of 8 comparisons and each metric (α = 0.05). AUPRC is also tested where TTA is
+involved (S2 against S1, S4 against S2). Machines with a zero or undefined difference leave the test, and each test's n
+is reported. The other metrics are reported as median differences and the number of machines that improved, worsened
+or stayed the same. The per-machine selection effect is estimated as Δ(S4, S2-POT) − Δ(S3, S1-POT), without a test.
 
 **Shift analysis.** For each test day, the median score of the normal windows is compared against the 5th–95th
-percentile band of the validation scores. A machine's score shifts when 3 or more consecutive days fall outside the band
-on PCA, the MLP or USAD. Each machine is labelled by whether its features, its scores, both or neither shifted
-(`tools/shift_figures.py`, `tools/feature_shift_figure.py`).
+percentile band of the validation scores; a day keeping under half its windows once the anomalous ones are dropped is
+skipped. A machine's score shifts when 3 or more consecutive days fall outside the band on PCA, the MLP or USAD
+(Isolation Forest's score saturates and is not screened). Each machine falls into one of three groups: *score shift*;
+*validation shift*, where the score does not shift but at least half of the validation days are already new against the
+fit part; and *no shift*. The tested differences are split by group descriptively (`tools/shift_figures.py`,
+`tools/feature_shift_figure.py`).
 
-**Seed check.** S1 to S4 run again with seeds 2024–2027 on machines 1-1, 1-3, 1-8 and 2-7, one machine per kind of
-feature shift. PCA is left out, since its fit draws no random numbers.
+**Seed check.** S1 to S4 run again with seeds 2024 and 2025 on the five representative machines: 1-1, 1-3, 2-8 and 2-7,
+one per kind of feature shift, and 3-4, the machine with the highest share of score-shifted test days. With the main
+seed 2023 each cell has three runs. A machine's difference is stable when its sign is the same at all three seeds. PCA
+is left out, since its fit draws no random numbers.
 
 ---
 
