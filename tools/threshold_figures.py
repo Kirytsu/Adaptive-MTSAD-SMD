@@ -16,6 +16,8 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+from sklearn.metrics import precision_recall_curve
+
 from tsad.config import RUNS_DIR  # noqa: E402
 from experiments.run_folder import read_metrics  # noqa: E402
 from tsad.reporting.figures import plot_threshold_comparison, threshold_scores  # noqa: E402
@@ -24,6 +26,17 @@ CONSTANTS = ["q95", "POT", "Best F1"]   # the S1 rows' Threshold values
 STREAMING = {"DSPOT": "s3_dspot", "R-DSPOT": "s3_rdspot"}
 OLD_NAMES = {"s3_rdspot": "s3_dspot_recal"}   # folder name in older runs
 MODEL_NAMES = {"mlp": "MLP", "usad": "USAD", "pca": "PCA", "isolation_forest": "Isolation Forest", "lstm_ae": "LSTM-AE"}
+
+
+def oracle_f1_threshold(scores, labels):
+    """Best single static threshold maximizing window-level F1-score (no PA)."""
+    keep = labels != -1
+    y, s = labels[keep].astype(int), scores[keep].astype(float)
+    pr, rc, th = precision_recall_curve(y, s)
+    pr, rc = pr[:-1], rc[:-1]
+    f1 = 2 * pr * rc / (pr + rc + 1e-12)
+    best_th = float(th[int(np.argmax(f1))])
+    return best_th, threshold_scores(labels, (scores >= best_th).astype(int))
 
 
 def build(folder, machine, model):
@@ -42,6 +55,9 @@ def build(folder, machine, model):
             scores[name] = threshold_scores(label, np.load(art / "prediction.npy"))
         else:
             print(f"  {machine} {model}: no S1 {name}, line skipped")
+    of1_th, of1_scores = oracle_f1_threshold(test, label)
+    thresholds["Oracle F1"] = of1_th
+    scores["Oracle F1"] = of1_scores
     for name, sub in STREAMING.items():
         if not (folder / sub).exists():
             sub = OLD_NAMES.get(sub, sub)

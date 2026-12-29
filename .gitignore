@@ -3,21 +3,52 @@
 __pycache__/
 *.pyc
 .claude/
+.playwright-mcp/
+.github/modernize/
 
-# Data and outputs: large and regenerable (`python run.py`); data/ holds the SMD dataset
+# Dataset: large and external (SMD lives under data/SMD/)
 /data/
-/runs/
 
-# Scratch space for temporary files, e.g. for debugging or testing
+# Runs: ignore experimental/backup folders and heavy binary arrays;
+# track only the consolidated thesis results, logs, tables, and final figures under runs/thesis/
+/runs/*
+!/runs/thesis/
+/runs/thesis/*
+!/runs/thesis/seed2023/
+!/runs/thesis/seed2024/
+!/runs/thesis/seed2025/
+!/runs/thesis/ablation_noclip/
+!/runs/thesis/shift/
+!/runs/thesis/tables/
+!/runs/thesis/figures/
+/runs/thesis/seed2024/SMD/1-8/
+/runs/thesis/seed2025/SMD/1-8/
+/runs/thesis/seed*/run_log*.txt
+/runs/thesis/**/*.npy
+/runs/thesis/**/*.npz
+/runs/thesis/seed*/**/*.png
+/runs/thesis/ablation_noclip/**/*.png
+/runs/thesis/**/feature_importance_*.csv
+
+# Local scratch, snapshots, upstream reference clones, and one-off scripts
 /scratch/
+/archive/
+/reference/
+/tests/golden_2026-10-06_before/
+/Claude outputs/
+/run_seedcheck_28_34.py
+/run_gpu.ps1
+/CLAUDE.md
 
-# Tests are local only, not pushed
-/tests/
+# Documents, bibliography exports, and fetched pages in workspace root
+*.docx
+~$*.docx
+*.pdf
+*.bib
+/arx.xml
+/sre.html
 
-# Local snapshots from before the repo used git
-/archive
-
-# Logs, weights, editor and OS noise
+# Logs, model weights, editor and OS noise
 *.log
 *.pt
 *.pth
@@ -25,15 +56,3 @@ __pycache__/
 .vscode/
 .DS_Store
 Thumbs.db
-
-# Upstream repos cloned locally for reference; never pushed (see CLAUDE.md)
-/reference/
-
-*.docx
-~$*.docx
-
-# Local launcher: hard-coded machine path, pins the venv python for the GPU build of PyTorch
-/run_gpu.ps1
-
-# Agent instructions, local only
-/CLAUDE.md

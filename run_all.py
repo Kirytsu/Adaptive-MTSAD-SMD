@@ -26,7 +26,7 @@ from tsad.utils import Logger
 PRESET = "thesis"
 RUN_GROUP = "thesis"            # folder under runs/; None keeps the preset's
 MAIN_SEED = 2023
-SEEDS = [2024, 2025]   # the seed check only; add MAIN_SEED to rerun the main seed
+SEEDS = [2023, 2024, 2025]   # MAIN_SEED runs all 28 machines; 2024 and 2025 run SEED_CHECK_MACHINES
 MACHINES = ["1-1", "1-2", "1-3", "1-4", "1-5", "1-6", "1-7", "1-8",
             "2-1", "2-2", "2-3", "2-4", "2-5", "2-6", "2-7", "2-8", "2-9",
             "3-1", "3-2", "3-3", "3-4", "3-5", "3-6", "3-7", "3-8", "3-9", "3-10", "3-11"]   # all 28 SMD machines
@@ -65,18 +65,21 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run the configured experiment arms.")
     parser.add_argument("--arm", choices=sorted({arm["tta"] for arm in ARMS}),
                         help="Run only the selected adapter arm.")
+    parser.add_argument("--seed", type=int, action="append",
+                        help="Run only the selected seed(s); repeatable (default: all configured SEEDS).")
     selected_arms = ARMS
     args = parser.parse_args()
     if args.arm:
         selected_arms = [arm for arm in ARMS if arm["tta"] == args.arm]
+    run_seeds = args.seed if args.seed else SEEDS
     group_dir = RUNS_DIR / (RUN_GROUP or "")      # the whole run's log, beside its seed folders
     group_dir.mkdir(parents=True, exist_ok=True)
     original_stdout = sys.stdout
     try:
         sys.stdout = Logger(group_dir / "run_log.txt")
-        for seed in SEEDS:
+        for seed in run_seeds:
             for arm in selected_arms:
-                if seed not in arm.get("seeds", SEEDS):
+                if seed not in arm.get("seeds", run_seeds):
                     continue
                 args, cfg = arm_config(arm, seed)
                 print(f"\n{'#' * 70}\n# SEED {seed} | ARM: {arm['tta']} | scenarios {arm['scenarios']} | models {arm['models']}\n{'#' * 70}")

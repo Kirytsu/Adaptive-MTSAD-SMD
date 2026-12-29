@@ -41,7 +41,7 @@ def scenario_name(label):
     }.get(base, str(label))
 
 
-THRESHOLD_NAMES = {"pot": "POT", "q95": "q95", "best_f1": "Oracle threshold"}   # display only, metrics.csv keeps "Best F1"
+THRESHOLD_NAMES = {"pot": "POT", "q95": "q95", "best_f1": "Oracle F1-C", "oracle_f1": "Oracle F1"}   # display only, metrics.csv keeps "Best F1"
 
 
 def policy_name(meta):
@@ -96,20 +96,27 @@ def _finish_timeline(ax, fig, val, top, bottom, n_val, n_test, title, detail, ex
     bottom = 0.95 * bottom if lifted else min(0.0, bottom)
     ax.set_ylim(bottom, top)
     if lifted:   # the default symlog ticks leave a range of under two decades almost unlabelled
-        from matplotlib.ticker import MaxNLocator, NullLocator, ScalarFormatter
-        ax.yaxis.set_major_locator(MaxNLocator(nbins=6))
-        ax.yaxis.set_major_formatter(ScalarFormatter())
+        from matplotlib.ticker import FuncFormatter, MaxNLocator, NullLocator
+        ax.yaxis.set_major_locator(MaxNLocator(nbins=5))
+        ax.yaxis.set_major_formatter(FuncFormatter(
+            lambda x, _: "0" if abs(x) < 1e-12 else f"{x:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+        ))
         ax.yaxis.set_minor_locator(NullLocator())
-    ax.set_xlabel("Timestep", fontsize=11)
-    ax.set_ylabel("Skor anomali (log scale)", fontsize=11)
-    ax.tick_params(labelsize=10)
+    from matplotlib.ticker import FuncFormatter
+    ax.xaxis.set_major_formatter(FuncFormatter(
+        lambda x, _: f"{int(round(x)):,}".replace(",", ".") if abs(x - round(x)) < 1e-6 else f"{x:.1f}".replace(".", ",")
+    ))
+    ax.set_xlabel("Time step", fontsize=10.5)
+    ax.set_ylabel("Skor anomali (skala symlog)", fontsize=10.5)
+    ax.tick_params(labelsize=9.8)
     set_head(fig, title, detail, extra)
     # The legend sits below the axes, in three columns, so it never covers the scores.
     if handles is None:   # markings first, then the scores, then the outcomes: three to a column
         found = dict(zip(*reversed(ax.get_legend_handles_labels())))
         handles = [found[k] for k in LEGEND_ORDER if k in found] + [h for k, h in found.items() if k not in LEGEND_ORDER]
-    legend = ax.legend(handles=handles, loc='upper center', bbox_to_anchor=(0.5, -0.13),
-                       ncols=max(1, -(-len(handles) // 3)), fontsize=9, frameon=False)
+    legend = ax.legend(handles=handles, loc='upper center', bbox_to_anchor=(0.49, -0.15),
+                       ncols=max(1, -(-len(handles) // 3)), fontsize=9.2, columnspacing=1.0,
+                       handletextpad=0.45, frameon=False)
     for h in legend.legend_handles:  # markers are drawn tiny; keep them readable in the legend
         if hasattr(h, "set_sizes"):
             h.set_sizes([25])
@@ -380,10 +387,11 @@ def threshold_scores(label, prediction):
     return hmean(precision, recall), hmean(precision, recall_pa)
 
 
-# The score keeps the timeline's blue, so no threshold is blue. Fixed thresholds are dashed, as in the timeline;
-# the two dynamic ones are solid steps.
+# The score keeps the timeline's blue, so no threshold is blue. Both non-operational oracle
+# thresholds share dashed line styles; operational thresholds stay solid.
 THRESHOLD_STYLE = {"q95": "#424242", "POT": "#6A1B9A", "Best F1": "#EF6C00",
-                   "DSPOT": "#795548", "R-DSPOT": "#00897B"}
+                   "Oracle F1": "#C2185B", "DSPOT": "#795548", "R-DSPOT": "#00897B"}
+THRESHOLD_LINESTYLE = {"Best F1": (0, (6, 3)), "Oracle F1": (0, (3, 2))}
 
 
 def plot_threshold_comparison(score_val, score_test, label_test, thresholds, scores, meta=None):
@@ -399,7 +407,7 @@ def plot_threshold_comparison(score_val, score_test, label_test, thresholds, sco
         return None
     every = np.concatenate([val, score_test])
     top = float(np.quantile(every, Y_TOP_QUANTILE))
-    fig, ax = plt.subplots(figsize=(10, 5.8), layout="constrained")
+    fig, ax = plt.subplots(figsize=(7.6, 4.55), layout="constrained")
     ax.grid(True, alpha=0.2, linestyle='--', zorder=0)
     markings = []
     for i, (a, b) in enumerate(get_anomaly_segments(np.asarray(label_test))):
@@ -419,19 +427,22 @@ def plot_threshold_comparison(score_val, score_test, label_test, thresholds, sco
     lines = {}
     for name, value in thresholds.items():
         f1, comp = scores[name]
-        label = f"{THRESHOLD_NAMES.get(name.lower().replace(' ', '_'), name)} (F1 {f1:.3f}, composite F-score {comp:.3f})"
+        disp = THRESHOLD_NAMES.get(name.lower().replace(' ', '_'), name)
+        label = f"{disp} ({f1:.3f} / {comp:.3f})".replace(".", ",")
+        ls = THRESHOLD_LINESTYLE.get(name, "-")
+        lw = 1.85 if name in THRESHOLD_LINESTYLE else 1.6
         if np.ndim(value) == 0:
-            lines[name] = ax.axhline(float(value), color=THRESHOLD_STYLE[name], linewidth=1.6, label=label, zorder=4)
+            lines[name] = ax.axhline(float(value), color=THRESHOLD_STYLE[name], linestyle=ls, linewidth=lw, label=label, zorder=4)
             if float(value) <= 3 * top:
                 top = max(top, float(value))
         else:
             lines[name] = ax.step(np.arange(n_val, n_val + n_test), value, where="post", color=THRESHOLD_STYLE[name],
-                                  linewidth=1.6, label=label, zorder=4)[0]
+                                  linestyle=ls, linewidth=lw, label=label, zorder=4)[0]
             top = max(top, float(np.quantile(value, Y_TOP_QUANTILE)))
     blank = plt.Line2D([], [], linestyle="none", label=" ")
     column = lambda items: (items + [blank] * 3)[:3]
     handles = (column(markings) + column([lines[n] for n in ("q95", "POT", "Best F1") if n in lines])
-               + [lines[n] for n in ("DSPOT", "R-DSPOT") if n in lines])
+               + [lines[n] for n in ("Oracle F1", "DSPOT", "R-DSPOT") if n in lines])
     _finish_timeline(ax, fig, val, top * 1.15, float(every.min()), n_val, n_test,
                      "Perbandingan Threshold", run_title(meta or {}), handles=handles)
     return fig
