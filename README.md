@@ -217,7 +217,7 @@ automatically require local clones under `reference/` (gitignored).
 
 ---
 
-## Technical references
+## References
 
 - Angelopoulos, A. N., Candès, E. J., & Tibshirani, R. J. (2023). Conformal PID Control for Time Series Prediction.
   *Advances in Neural Information Processing Systems (NeurIPS 2023)*, 36.
