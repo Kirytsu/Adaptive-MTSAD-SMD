@@ -1,0 +1,29 @@
+Machine,input_shift,PCA shifted,MLP shifted,USAD shifted,direction,score_shift,label
+1-1,True,True,True,True,up,True,input and score shift
+1-2,False,False,False,False,-,False,neither
+1-3,True,False,False,False,-,False,input shift only
+1-4,True,False,False,False,-,False,input shift only
+1-5,True,False,False,False,-,False,input shift only
+1-6,True,True,True,True,up,True,input and score shift
+1-7,False,False,False,False,-,False,neither
+1-8,True,False,True,False,up,True,input and score shift
+2-1,True,False,False,False,-,False,input shift only
+2-2,True,False,False,False,-,False,input shift only
+2-3,True,True,True,True,up,True,input and score shift
+2-4,True,False,True,False,up,True,input and score shift
+2-5,False,False,False,False,-,False,neither
+2-6,True,False,True,False,up,True,input and score shift
+2-7,False,False,False,False,-,False,neither
+2-8,True,True,True,True,up,True,input and score shift
+2-9,True,False,False,False,-,False,input shift only
+3-1,True,True,True,True,up,True,input and score shift
+3-2,True,False,False,False,-,False,input shift only
+3-3,False,False,False,False,-,False,neither
+3-4,True,True,True,True,up,True,input and score shift
+3-5,True,True,True,True,up,True,input and score shift
+3-6,True,False,False,False,-,False,input shift only
+3-7,True,True,True,True,up,True,input and score shift
+3-8,True,False,True,False,up,True,input and score shift
+3-9,True,True,True,True,up,True,input and score shift
+3-10,True,True,True,True,up,True,input and score shift
+3-11,True,True,True,True,up,True,input and score shift

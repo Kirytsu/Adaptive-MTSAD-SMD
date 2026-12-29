@@ -1,0 +1,75 @@
+============================================================
+EXPERIMENT: SMD | Machine: 3-11
+Run Path  : C:\Users\Nathanael Valen\OneDrive\Dokumen\1_Kuliah\Semester 7\Tugas Akhir\runs\thesis\seed2023\SMD\3-11\mlp
+============================================================
+
+[1/5] Loading data...
+[2/5] Preprocessing data...
+  [PRE] Scaler=standard | train shape=(22956, 38) | val shape=(5739, 38) | test shape=(28696, 38)
+  [PRE] stride_test=1 != window=10: each window is scored on its last row, and the first 9 rows have no score.
+  [PRE] Windows: train=22947 val=5730 test=28687 | Test anomaly windows=225/28687 (0.8%)
+[3/5] Fitting models: ['mlp']...
+  - Fitting MLP on (22947, 10, 38)
+    [MLP] Epoch 1/30 | Loss: 0.612274
+    [MLP] Epoch 6/30 | Loss: 0.263292
+    [MLP] Epoch 12/30 | Loss: 0.229120
+    [MLP] Epoch 18/30 | Loss: 0.191367
+    [MLP] Epoch 24/30 | Loss: 0.144754
+    [MLP] Epoch 30/30 | Loss: 0.141008 | Val: 0.089476
+    [MLP] Ran all 30 epochs | best epoch 30 (val 0.089476), weights restored
+[4/5] Scoring train/test windows...
+  - [MLP] gate tau=0.192804 (window-mean, from 5730 validation points)
+  - [MLP] train_windows=22947 val_windows=5730 test_windows=28687
+[5/5] Running scenarios: ['s2', 's4_gate']...
+  [S2] TTA gated by the q95 threshold
+  - [MLP] q95 gate tau=0.129028
+  [S2] Streaming 28687 windows | batch=256 | TTA=CANDI
+  - [MLP] S2 Update ratio=67.27% | Contamination=0.00% | Anomalies trained on=0.00%
+    [CANDI] curated 2328 hard + 16970 moderate windows (tau=0.129028)
+    [q95] th=0.1290 | anomaly rate 39.51%
+    [DIST] Normal q90=791.23, q99=1027.33 | Anom q10=780.58, q50=1030.59
+  - [MLP][S2+CANDI | q95] F1=0.0389 | Composite F-score=0.0389 | AUPRC=0.4174 | Threshold=0.1290 | Anomaly contamination=0.00% | Update ratio=67.27%
+    [Feature Importance][TP] Top-3: [10, 23, 12]
+    [Feature Importance][FP] Top-3: [10, 6, 7]
+    [Feature Importance][TN] Top-3: [33, 34, 23]
+    [figure] MLP | Mesin 3-11 | CANDI | q95: 89 scores above the axis (max 2.52e+07); their markers sit on the top edge.
+  [S2] TTA gated by the pot threshold
+    [POT] gamma=0.2567 sigma=0.0283 t=0.1290 -> th=0.1854
+  - [MLP] pot gate tau=0.185372
+  [S2] Streaming 28687 windows | batch=256 | TTA=CANDI
+  - [MLP] S2 Update ratio=68.56% | Contamination=0.00% | Anomalies trained on=0.00%
+    [CANDI] curated 382 hard + 19287 moderate windows (tau=0.185372)
+    [POT] gamma=0.2567 sigma=0.0283 t=0.1290 -> th=0.1854
+    [pot] th=0.1854 | anomaly rate 31.38%
+    [DIST] Normal q90=791.87, q99=1027.74 | Anom q10=781.24, q50=1030.79
+  - [MLP][S2+CANDI | POT] F1=0.0488 | Composite F-score=0.0488 | AUPRC=0.4175 | Threshold=0.1854 | Anomaly contamination=0.00% | Update ratio=68.56%
+    [Feature Importance][TP] Top-3: [10, 23, 12]
+    [Feature Importance][FP] Top-3: [10, 6, 7]
+    [Feature Importance][TN] Top-3: [34, 33, 23]
+    [figure] MLP | Mesin 3-11 | CANDI | POT: 89 scores above the axis (max 2.52e+07); their markers sit on the top edge.
+  [S4-GATE] TTA + Dynamic threshold (DSPOT)
+    [DSPOT] d=1440 t=0.0430 peaks=214 -> extreme quantile 0.1120
+  [S4] Streaming 28687 windows | batch=256 | TTA=CANDI | dyn_method=dspot
+  - [MLP] S4 Update ratio=68.39% | Contamination=0.00% | Anomalies trained on=0.00% | Mean threshold=0.1774 | Alarm rate=31.52%
+    [CANDI] curated 411 hard + 19207 moderate windows (tau=0.129013)
+  [S4-GATE] TTA + Dynamic threshold (RDSPOT)
+    [DSPOT] d=1440 t=0.0430 peaks=214 -> extreme quantile 0.1120
+  [S4] Streaming 28687 windows | batch=256 | TTA=CANDI | dyn_method=rdspot
+    [R-DSPOT] step 22680: too_low -> threshold 3087.0633
+  - [MLP] S4 Update ratio=68.51% | Contamination=0.00% | Anomalies trained on=0.00% | Mean threshold=395.4138 | Alarm rate=10.06%
+    [CANDI] curated 204 hard + 19450 moderate windows (tau=0.129013)
+    [DIST] Normal q90=791.19, q99=1027.24 | Anom q10=780.53, q50=1030.18
+  - [MLP][S4+CANDI | DSPOT] F1=0.0486 | Composite F-score=0.0486 | AUPRC=0.4174 | Threshold=0.1774 | Anomaly contamination=0.00% | Update ratio=68.39%
+    [Feature Importance][TP] Top-3: [10, 23, 12]
+    [Feature Importance][FP] Top-3: [10, 6, 7]
+    [Feature Importance][TN] Top-3: [33, 34, 23]
+    [figure] MLP | Mesin 3-11 | CANDI | DSPOT: 89 scores above the axis (max 2.52e+07); their markers sit on the top edge.
+    [DIST] Normal q90=790.56, q99=1026.86 | Anom q10=779.89, q50=1029.60
+  - [MLP][S4+CANDI | R-DSPOT] F1=0.0855 | Composite F-score=0.0881 | AUPRC=0.4174 | Threshold=395.4138 | Anomaly contamination=0.00% | Update ratio=68.51%
+    [Feature Importance][TP] Top-3: [10, 23, 12]
+    [Feature Importance][FP] Top-3: [10, 6, 7]
+    [Feature Importance][FN] Top-3: [6, 7, 10]
+    [Feature Importance][TN] Top-3: [6, 7, 10]
+    [figure] MLP | Mesin 3-11 | CANDI | R-DSPOT: 89 scores above the axis (max 2.52e+07); their markers sit on the top edge.
+Finalizing & saving results...
+Metrics saved to: C:\Users\Nathanael Valen\OneDrive\Dokumen\1_Kuliah\Semester 7\Tugas Akhir\runs\thesis\seed2023\SMD\3-11\mlp\metrics.csv

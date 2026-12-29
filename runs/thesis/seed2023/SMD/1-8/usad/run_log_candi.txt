@@ -1,0 +1,103 @@
+============================================================
+EXPERIMENT: SMD | Machine: 1-8
+Run Path  : C:\Users\Nathanael Valen\OneDrive\Dokumen\1_Kuliah\Semester 7\Tugas Akhir\runs\thesis\seed2023\SMD\1-8\usad
+============================================================
+
+[1/5] Loading data...
+[2/5] Preprocessing data...
+  [PRE] Scaler=standard | train shape=(18958, 38) | val shape=(4740, 38) | test shape=(23699, 38)
+  [PRE] stride_test=1 != window=10: each window is scored on its last row, and the first 9 rows have no score.
+  [PRE] Windows: train=18949 val=4731 test=23690 | Test anomaly windows=943/23690 (4.0%)
+[3/5] Fitting models: ['usad']...
+  - Fitting USAD on (18949, 10, 38)
+    [USAD] Epoch 1/30 | L1=0.684729  L2=0.684291
+    [USAD] Epoch 6/30 | L1=0.652090  L2=-0.435048
+    [USAD] Epoch 12/30 | L1=0.706264  L2=-0.595197
+    [USAD] Epoch 18/30 | L1=0.785673  L2=-0.713234
+    [USAD] Epoch 24/30 | L1=0.795347  L2=-0.741283
+    [USAD] Epoch 30/30 | L1=0.797218  L2=-0.754298
+    [USAD] Kept epoch 30 (lowest training summary 0.042920)
+[4/5] Scoring train/test windows...
+  - [USAD] gate tau=3.504580 (window-mean, from 4731 validation points)
+  - [USAD] train_windows=18949 val_windows=4731 test_windows=23690
+[5/5] Running scenarios: ['s2', 's4_gate']...
+  [S2] TTA gated by the q95 threshold
+  - [USAD] q95 gate tau=2.608140
+  [S2] Streaming 23690 windows | batch=256 | TTA=CANDI
+============================================================
+EXPERIMENT: SMD | Machine: 1-8
+Run Path  : C:\Users\Nathanael Valen\OneDrive\Dokumen\1_Kuliah\Semester 7\Tugas Akhir\runs\thesis\seed2023\SMD\1-8\usad
+============================================================
+
+[1/5] Loading data...
+[2/5] Preprocessing data...
+  [PRE] Scaler=standard | train shape=(18958, 38) | val shape=(4740, 38) | test shape=(23699, 38)
+  [PRE] stride_test=1 != window=10: each window is scored on its last row, and the first 9 rows have no score.
+  [PRE] Windows: train=18949 val=4731 test=23690 | Test anomaly windows=943/23690 (4.0%)
+[3/5] Fitting models: ['usad']...
+  - Fitting USAD on (18949, 10, 38)
+    [USAD] Epoch 1/30 | L1=0.684729  L2=0.684291
+    [USAD] Epoch 6/30 | L1=0.652090  L2=-0.435048
+    [USAD] Epoch 12/30 | L1=0.706264  L2=-0.595197
+    [USAD] Epoch 18/30 | L1=0.785673  L2=-0.713234
+    [USAD] Epoch 24/30 | L1=0.795347  L2=-0.741283
+    [USAD] Epoch 30/30 | L1=0.797218  L2=-0.754298
+    [USAD] Kept epoch 30 (lowest training summary 0.042920)
+[4/5] Scoring train/test windows...
+  - [USAD] gate tau=3.504580 (window-mean, from 4731 validation points)
+  - [USAD] train_windows=18949 val_windows=4731 test_windows=23690
+[5/5] Running scenarios: ['s2', 's4_gate']...
+  [S2] TTA gated by the q95 threshold
+  - [USAD] q95 gate tau=2.608140
+  [S2] Streaming 23690 windows | batch=256 | TTA=CANDI
+  - [USAD] S2 Update ratio=80.11% | Contamination=2.61% | Anomalies trained on=52.60%
+    [CANDI] curated 0 hard + 18979 moderate windows (tau=2.608140)
+    [q95] th=2.6081 | anomaly rate 19.89%
+    [DIST] Normal q90=4.18, q99=9.75 | Anom q10=0.74, q50=2.15
+  - [USAD][S2+CANDI | q95] F1=0.1581 | Composite F-score=0.1723 | AUPRC=0.3065 | Threshold=2.6081 | Anomaly contamination=52.60% | Update ratio=80.11%
+    [Feature Importance][TP] Top-3: [23, 12, 20]
+    [Feature Importance][FP] Top-3: [23, 7, 6]
+    [Feature Importance][FN] Top-3: [15, 12, 24]
+    [Feature Importance][TN] Top-3: [15, 2, 3]
+    [figure] USAD | Mesin 1-8 | CANDI | q95: 57 scores above the axis (max 837); their markers sit on the top edge.
+  [S2] TTA gated by the pot threshold
+    [POT] gamma=-0.2100 sigma=0.7017 t=2.6081 -> th=3.5652
+  - [USAD] pot gate tau=3.565247
+  [S2] Streaming 23690 windows | batch=256 | TTA=CANDI
+  - [USAD] S2 Update ratio=92.28% | Contamination=2.53% | Anomalies trained on=58.64%
+    [CANDI] curated 0 hard + 21860 moderate windows (tau=3.565247)
+    [POT] gamma=-0.2100 sigma=0.7017 t=2.6081 -> th=3.5652
+    [pot] th=3.5652 | anomaly rate 7.72%
+    [DIST] Normal q90=2.43, q99=7.93 | Anom q10=0.75, q50=1.86
+  - [USAD][S2+CANDI | POT] F1=0.2813 | Composite F-score=0.3443 | AUPRC=0.3315 | Threshold=3.5652 | Anomaly contamination=58.64% | Update ratio=92.28%
+    [Feature Importance][TP] Top-3: [23, 12, 20]
+    [Feature Importance][FP] Top-3: [23, 6, 7]
+    [Feature Importance][FN] Top-3: [15, 12, 24]
+    [Feature Importance][TN] Top-3: [15, 7, 3]
+    [figure] USAD | Mesin 1-8 | CANDI | POT: 57 scores above the axis (max 828); their markers sit on the top edge.
+  [S4-GATE] TTA + Dynamic threshold (DSPOT)
+    [DSPOT] d=1440 t=1.8442 peaks=164 -> extreme quantile 2.7310
+  [S4] Streaming 23690 windows | batch=256 | TTA=CANDI | dyn_method=dspot
+  - [USAD] S4 Update ratio=83.87% | Contamination=2.68% | Anomalies trained on=56.42% | Mean threshold=3.2238 | Alarm rate=16.13%
+    [CANDI] curated 0 hard + 19868 moderate windows (tau=2.608138)
+  [S4-GATE] TTA + Dynamic threshold (RDSPOT)
+    [DSPOT] d=1440 t=1.8442 peaks=164 -> extreme quantile 2.7310
+  [S4] Streaming 23690 windows | batch=256 | TTA=CANDI | dyn_method=rdspot
+  - [USAD] S4 Update ratio=95.29% | Contamination=2.52% | Anomalies trained on=60.23% | Mean threshold=4.2339 | Alarm rate=4.71%
+    [CANDI] curated 0 hard + 22575 moderate windows (tau=2.608138)
+    [DIST] Normal q90=4.28, q99=9.61 | Anom q10=0.75, q50=1.93
+  - [USAD][S4+CANDI | DSPOT] F1=0.1725 | Composite F-score=0.1923 | AUPRC=0.3103 | Threshold=3.2238 | Anomaly contamination=56.42% | Update ratio=83.87%
+    [Feature Importance][TP] Top-3: [23, 12, 20]
+    [Feature Importance][FP] Top-3: [23, 7, 6]
+    [Feature Importance][FN] Top-3: [15, 12, 24]
+    [Feature Importance][TN] Top-3: [15, 2, 3]
+    [figure] USAD | Mesin 1-8 | CANDI | DSPOT: 57 scores above the axis (max 836); their markers sit on the top edge.
+    [DIST] Normal q90=1.84, q99=8.07 | Anom q10=0.75, q50=1.86
+  - [USAD][S4+CANDI | R-DSPOT] F1=0.3644 | Composite F-score=0.4868 | AUPRC=0.3441 | Threshold=4.2339 | Anomaly contamination=60.23% | Update ratio=95.29%
+    [Feature Importance][TP] Top-3: [23, 12, 20]
+    [Feature Importance][FP] Top-3: [23, 20, 6]
+    [Feature Importance][FN] Top-3: [15, 12, 16]
+    [Feature Importance][TN] Top-3: [15, 2, 6]
+    [figure] USAD | Mesin 1-8 | CANDI | R-DSPOT: 56 scores above the axis (max 834); their markers sit on the top edge.
+Finalizing & saving results...
+Metrics saved to: C:\Users\Nathanael Valen\OneDrive\Dokumen\1_Kuliah\Semester 7\Tugas Akhir\runs\thesis\seed2023\SMD\1-8\usad\metrics.csv

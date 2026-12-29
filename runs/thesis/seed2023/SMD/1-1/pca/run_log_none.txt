@@ -1,0 +1,43 @@
+============================================================
+EXPERIMENT: SMD | Machine: 1-1
+Run Path  : C:\Users\Nathanael Valen\OneDrive\Dokumen\1_Kuliah\Semester 7\Tugas Akhir\runs\thesis\seed2023\SMD\1-1\pca
+============================================================
+
+[1/5] Loading data...
+[2/5] Preprocessing data...
+  [PRE] Scaler=standard | train shape=(22783, 38) | val shape=(5696, 38) | test shape=(28479, 38)
+  [PRE] stride_test=1 != window=10: each window is scored on its last row, and the first 9 rows have no score.
+  [PRE] Windows: train=22774 val=5687 test=28470 | Test anomaly windows=2766/28470 (9.7%)
+[3/5] Fitting models: ['pca']...
+  - Fitting PCA on (22774, 10, 38)
+[4/5] Scoring train/test windows...
+  - [PCA] train_windows=22774 val_windows=5687 test_windows=28470
+[5/5] Running scenarios: ['s1', 's3']...
+    [q95] th=81.3000 | anomaly rate 39.29%
+    [DIST] Normal q90=126.33, q99=250.93 | Anom q10=71.76, q50=169.40
+  - [PCA][S1 | q95] F1=0.3469 | Composite F-score=0.3558 | AUPRC=0.5509 | Threshold=81.3000 | Anomaly contamination=0.00% | Update ratio=0.00%
+    [figure] PCA | Mesin 1-1 | q95: 85 scores above the axis (max 3.15e+05); their markers sit on the top edge.
+    [POT] gamma=-0.6892 sigma=24.3022 t=81.3000 -> th=104.9222
+    [pot] th=104.9222 | anomaly rate 26.15%
+    [DIST] Normal q90=126.33, q99=250.93 | Anom q10=71.76, q50=169.40
+  - [PCA][S1 | POT] F1=0.4366 | Composite F-score=0.4609 | AUPRC=0.5509 | Threshold=104.9222 | Anomaly contamination=0.00% | Update ratio=0.00%
+    [figure] PCA | Mesin 1-1 | POT: 85 scores above the axis (max 3.15e+05); their markers sit on the top edge.
+    [ORACLE] best composite F-score=0.9788 @ th=480.5786
+    [best_f1] th=480.5786 | anomaly rate 1.17%
+    [DIST] Normal q90=126.33, q99=250.93 | Anom q10=71.76, q50=169.40
+  - [PCA][S1 | Best F1] F1=0.2085 | Composite F-score=0.9788 | AUPRC=0.5509 | Threshold=480.5786 | Anomaly contamination=0.00% | Update ratio=0.00%
+    [figure] PCA | Mesin 1-1 | Best F1: 85 scores above the axis (max 3.15e+05); their markers sit on the top edge.
+  [S3] Running dynamic thresholding with method: DSPOT (no TTA, on S1's stored scores)
+    [DSPOT] d=1440 t=23.8036 peaks=212 -> extreme quantile 38.1677
+  - [PCA] Mean threshold=97.8535 | Alarm rate=19.59%
+  [S3] Running dynamic thresholding with method: RDSPOT (no TTA, on S1's stored scores)
+    [DSPOT] d=1440 t=23.8036 peaks=212 -> extreme quantile 38.1677
+  - [PCA] Mean threshold=137.4906 | Alarm rate=10.89%
+    [DIST] Normal q90=126.33, q99=250.93 | Anom q10=71.76, q50=169.40
+  - [PCA][S3 | DSPOT] F1=0.4420 | Composite F-score=0.4970 | AUPRC=0.5509 | Threshold=97.8535 | Anomaly contamination=0.00% | Update ratio=0.00%
+    [figure] PCA | Mesin 1-1 | DSPOT: 85 scores above the axis (max 3.15e+05); their markers sit on the top edge.
+    [DIST] Normal q90=126.33, q99=250.93 | Anom q10=71.76, q50=169.40
+  - [PCA][S3 | R-DSPOT] F1=0.4255 | Composite F-score=0.5727 | AUPRC=0.5509 | Threshold=137.4906 | Anomaly contamination=0.00% | Update ratio=0.00%
+    [figure] PCA | Mesin 1-1 | R-DSPOT: 85 scores above the axis (max 3.15e+05); their markers sit on the top edge.
+Finalizing & saving results...
+Metrics saved to: C:\Users\Nathanael Valen\OneDrive\Dokumen\1_Kuliah\Semester 7\Tugas Akhir\runs\thesis\seed2023\SMD\1-1\pca\metrics.csv

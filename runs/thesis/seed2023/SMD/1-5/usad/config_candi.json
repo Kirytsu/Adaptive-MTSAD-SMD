@@ -1,0 +1,131 @@
+{
+    "data": {
+        "dataset": "SMD",
+        "machines": [
+            "1-5"
+        ]
+    },
+    "preprocess": {
+        "window": 10,
+        "stride_train": 1,
+        "stride_test": 1,
+        "stride_val": 1,
+        "scaler": "standard",
+        "val_fraction": 0.2
+    },
+    "train": {
+        "batch_size": 256,
+        "epochs": 30,
+        "patience": null,
+        "min_delta": 0.0001,
+        "lr": 0.001,
+        "weight_decay": 0.0001,
+        "seed": 2023,
+        "optimizer": "adam",
+        "lr_schedule": "candi",
+        "best_every": 5
+    },
+    "tta": {
+        "method": "candi",
+        "enabled": true,
+        "batch_size": 256,
+        "lr": 0.01,
+        "detrend": false,
+        "detrend_gated": true,
+        "gamma": 0.99,
+        "protocol": "candi"
+    },
+    "candi": {
+        "use_fpm": true,
+        "use_sana": true,
+        "use_hard": true,
+        "use_moderate": true,
+        "moderate_rule": "and",
+        "batch_size": 256,
+        "lr": 0.03,
+        "weight_decay": 0.0001,
+        "min_samples": 16,
+        "steps": 5,
+        "grad_clip": 0.5,
+        "gating_init": 0.0,
+        "fpm_off_for": [
+            "USAD",
+            "LSTM-AE"
+        ],
+        "anomaly_ratio": 5.0,
+        "chi2_level": 0.05
+    },
+    "threshold": {
+        "static": [
+            "q95",
+            "pot",
+            "best_f1"
+        ],
+        "dynamic": [
+            "dspot",
+            "rdspot"
+        ],
+        "target_fpr": 0.01,
+        "pot_init_quantile": 0.95,
+        "dspot_depth": 1440,
+        "rdspot_hour": 60,
+        "rdspot_eta": 0.1,
+        "peak_fence_days": 7,
+        "peak_fence_k": 3.0,
+        "peak_fence_gate_k": 1.5,
+        "gate_risk": null,
+        "gate_method": null,
+        "s4_on_s2_scores": false,
+        "s2_gate_per_threshold": true,
+        "ndt_window": 1440,
+        "ndt_pruning": 0.13,
+        "ndt_smoothing_span": 60,
+        "ndt_batch_size": 60,
+        "ndt_error_buffer": 60,
+        "score_norm": null
+    },
+    "scenarios": [
+        "s2",
+        "s4_gate"
+    ],
+    "run_group": "thesis/seed2023",
+    "score_protocol": "window_mean",
+    "models": {
+        "mlp": {
+            "params": {
+                "latent_dim": 128
+            },
+            "enabled": false
+        },
+        "usad": {
+            "params": {
+                "latent_size": 38,
+                "alpha": 0.1,
+                "beta": 0.9
+            },
+            "enabled": true
+        },
+        "ae_lstm": {
+            "params": {
+                "hidden": 64,
+                "n_layers": 1,
+                "dropout": 0.1
+            },
+            "enabled": false
+        },
+        "isolation_forest": {
+            "params": {
+                "n_estimators": 25,
+                "max_samples": 256,
+                "max_features": 0.8
+            },
+            "enabled": false
+        },
+        "pca": {
+            "params": {
+                "n_components": 0.25
+            },
+            "enabled": false
+        }
+    }
+}

@@ -1,0 +1,11 @@
+Metric,Grad clip 0.5,No grad clip
+F1-score,0.05,0.3132
+Composite F-score,0.0501,0.36668027766435285
+Precision,0.0257,0.2245
+Recall,0.9706,0.5176
+Recall PA,1.0,1.0
+FPR,0.2661,0.0129
+AUPRC,0.971,0.521
+Anomaly contamination,0.7235,0.4471
+Update ratio,0.4721,0.4556
+Non-finite test scores,0.0,6030.0

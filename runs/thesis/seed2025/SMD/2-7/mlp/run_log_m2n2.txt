@@ -1,0 +1,73 @@
+============================================================
+EXPERIMENT: SMD | Machine: 2-7
+Run Path  : C:\Users\Nathanael Valen\OneDrive\Dokumen\1_Kuliah\Semester 7\Tugas Akhir\runs\thesis\seed2025\SMD\2-7\mlp
+============================================================
+
+[1/5] Loading data...
+[2/5] Preprocessing data...
+  [PRE] Scaler=standard | train shape=(18956, 38) | val shape=(4740, 38) | test shape=(23696, 38)
+  [PRE] stride_test=1 != window=10: each window is scored on its last row, and the first 9 rows have no score.
+  [PRE] Windows: train=18947 val=4731 test=23687 | Test anomaly windows=597/23687 (2.5%)
+[3/5] Fitting models: ['mlp']...
+  - Fitting MLP on (18947, 10, 38)
+    [MLP] Epoch 1/30 | Loss: 0.672165
+    [MLP] Epoch 6/30 | Loss: 0.225058
+    [MLP] Epoch 12/30 | Loss: 0.152260
+    [MLP] Epoch 18/30 | Loss: 0.123146
+    [MLP] Epoch 24/30 | Loss: 0.111262
+    [MLP] Epoch 30/30 | Loss: 0.108679 | Val: 0.102073
+    [MLP] Ran all 30 epochs | best epoch 30 (val 0.102073), weights restored
+[4/5] Scoring train/test windows...
+  - [MLP] gate tau=1.571511 (window-mean, from 4731 validation points)
+  - [MLP] train_windows=18947 val_windows=4731 test_windows=23687
+[5/5] Running scenarios: ['s2', 's4_gate']...
+  [S2] TTA gated by the q95 threshold
+  - [MLP] q95 gate tau=0.293741
+  [S2] Streaming 23687 windows | batch=256 | TTA=M2N2
+  - [MLP] S2 Update ratio=96.71% | Contamination=0.21% | Anomalies trained on=11.41%
+    [q95] th=0.2937 | anomaly rate 4.22%
+    [DIST] Normal q90=0.07, q99=0.55 | Anom q10=0.18, q50=1.54
+  - [MLP][S2+M2N2 | q95] F1=0.6425 | Composite F-score=0.6730 | AUPRC=0.7749 | Threshold=0.2937 | Anomaly contamination=11.41% | Update ratio=96.71%
+    [Feature Importance][TP] Top-3: [10, 34, 19]
+    [Feature Importance][FP] Top-3: [34, 1, 12]
+    [Feature Importance][FN] Top-3: [1, 12, 14]
+    [Feature Importance][TN] Top-3: [12, 14, 33]
+    [figure] MLP | Mesin 2-7 | M2N2 | q95: 68 scores above the axis (max 72.4); their markers sit on the top edge.
+  [S2] TTA gated by the pot threshold
+    [POT] gamma=-0.0222 sigma=0.8523 t=0.2937 -> th=1.6392
+  - [MLP] pot gate tau=1.639234
+  [S2] Streaming 23687 windows | batch=256 | TTA=M2N2
+  - [MLP] S2 Update ratio=98.92% | Contamination=0.97% | Anomalies trained on=54.60%
+    [POT] gamma=-0.0222 sigma=0.8523 t=0.2937 -> th=1.6392
+    [pot] th=1.6392 | anomaly rate 1.04%
+    [DIST] Normal q90=0.08, q99=0.55 | Anom q10=0.18, q50=1.38
+  - [MLP][S2+M2N2 | POT] F1=0.5101 | Composite F-score=0.7723 | AUPRC=0.7651 | Threshold=1.6392 | Anomaly contamination=54.60% | Update ratio=98.92%
+    [Feature Importance][TP] Top-3: [10, 34, 19]
+    [Feature Importance][FP] Top-3: [34, 10, 16]
+    [Feature Importance][FN] Top-3: [14, 19, 12]
+    [Feature Importance][TN] Top-3: [34, 12, 14]
+    [figure] MLP | Mesin 2-7 | M2N2 | POT: 69 scores above the axis (max 72.8); their markers sit on the top edge.
+  [S4-GATE] TTA + Dynamic threshold (DSPOT)
+    [DSPOT] d=1440 t=0.3562 peaks=164 -> extreme quantile 1.8330
+  [S4] Streaming 23687 windows | batch=256 | TTA=M2N2 | dyn_method=dspot
+  - [MLP] S4 Update ratio=97.65% | Contamination=0.31% | Anomalies trained on=17.41% | Mean threshold=0.9871 | Alarm rate=2.35%
+  [S4-GATE] TTA + Dynamic threshold (RDSPOT)
+    [DSPOT] d=1440 t=0.3562 peaks=164 -> extreme quantile 1.8330
+  [S4] Streaming 23687 windows | batch=256 | TTA=M2N2 | dyn_method=rdspot
+  - [MLP] S4 Update ratio=97.81% | Contamination=0.33% | Anomalies trained on=18.13% | Mean threshold=1.0968 | Alarm rate=2.19%
+    [DIST] Normal q90=0.07, q99=0.55 | Anom q10=0.18, q50=1.56
+  - [MLP][S4+M2N2 | DSPOT] F1=0.7314 | Composite F-score=0.7963 | AUPRC=0.7763 | Threshold=0.9871 | Anomaly contamination=17.41% | Update ratio=97.65%
+    [Feature Importance][TP] Top-3: [10, 34, 19]
+    [Feature Importance][FP] Top-3: [34, 10, 14]
+    [Feature Importance][FN] Top-3: [14, 12, 15]
+    [Feature Importance][TN] Top-3: [12, 34, 14]
+    [figure] MLP | Mesin 2-7 | M2N2 | DSPOT: 68 scores above the axis (max 72.6); their markers sit on the top edge.
+    [DIST] Normal q90=0.07, q99=0.55 | Anom q10=0.18, q50=1.57
+  - [MLP][S4+M2N2 | R-DSPOT] F1=0.7408 | Composite F-score=0.7939 | AUPRC=0.7764 | Threshold=1.0968 | Anomaly contamination=18.13% | Update ratio=97.81%
+    [Feature Importance][TP] Top-3: [10, 34, 19]
+    [Feature Importance][FP] Top-3: [34, 10, 14]
+    [Feature Importance][FN] Top-3: [14, 12, 15]
+    [Feature Importance][TN] Top-3: [12, 34, 14]
+    [figure] MLP | Mesin 2-7 | M2N2 | R-DSPOT: 68 scores above the axis (max 72.6); their markers sit on the top edge.
+Finalizing & saving results...
+Metrics saved to: C:\Users\Nathanael Valen\OneDrive\Dokumen\1_Kuliah\Semester 7\Tugas Akhir\runs\thesis\seed2025\SMD\2-7\mlp\metrics.csv

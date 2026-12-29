@@ -1,0 +1,38 @@
+============================================================
+EXPERIMENT: SMD | Machine: 1-3
+Run Path  : C:\Users\Nathanael Valen\OneDrive\Dokumen\1_Kuliah\Semester 7\Tugas Akhir\runs\thesis\seed2024\SMD\1-3\isolation_forest
+============================================================
+
+[1/5] Loading data...
+[2/5] Preprocessing data...
+  [PRE] Scaler=standard | train shape=(18961, 38) | val shape=(4741, 38) | test shape=(23703, 38)
+  [PRE] stride_test=1 != window=10: each window is scored on its last row, and the first 9 rows have no score.
+  [PRE] Windows: train=18952 val=4732 test=23694 | Test anomaly windows=925/23694 (3.9%)
+[3/5] Fitting models: ['isolation_forest']...
+  - Fitting Isolation Forest on (18952, 10, 38)
+[4/5] Scoring train/test windows...
+  - [Isolation Forest] train_windows=18952 val_windows=4732 test_windows=23694
+[5/5] Running scenarios: ['s1', 's3']...
+    [q95] th=0.6019 | anomaly rate 7.98%
+    [DIST] Normal q90=0.58, q99=0.65 | Anom q10=0.51, q50=0.58
+  - [Isolation Forest][S1 | q95] F1=0.2778 | Composite F-score=0.3428 | AUPRC=0.2622 | Threshold=0.6019 | Anomaly contamination=0.00% | Update ratio=0.00%
+    [POT] gamma=-0.2253 sigma=0.0673 t=0.6019 -> th=0.6927
+    [pot] th=0.6927 | anomaly rate 0.52%
+    [DIST] Normal q90=0.58, q99=0.65 | Anom q10=0.51, q50=0.58
+  - [Isolation Forest][S1 | POT] F1=0.1487 | Composite F-score=0.5581 | AUPRC=0.2622 | Threshold=0.6927 | Anomaly contamination=0.00% | Update ratio=0.00%
+    [ORACLE] best composite F-score=0.6452 @ th=0.7134
+    [best_f1] th=0.7134 | anomaly rate 0.22%
+    [DIST] Normal q90=0.58, q99=0.65 | Anom q10=0.51, q50=0.58
+  - [Isolation Forest][S1 | Best F1] F1=0.0962 | Composite F-score=0.6452 | AUPRC=0.2622 | Threshold=0.7134 | Anomaly contamination=0.00% | Update ratio=0.00%
+  [S3] Running dynamic thresholding with method: DSPOT (no TTA, on S1's stored scores)
+    [DSPOT] d=1440 t=0.0962 peaks=164 -> extreme quantile 0.1961
+  - [Isolation Forest] Mean threshold=0.6762 | Alarm rate=0.55%
+  [S3] Running dynamic thresholding with method: RDSPOT (no TTA, on S1's stored scores)
+    [DSPOT] d=1440 t=0.0962 peaks=164 -> extreme quantile 0.1961
+  - [Isolation Forest] Mean threshold=0.6795 | Alarm rate=0.48%
+    [DIST] Normal q90=0.58, q99=0.65 | Anom q10=0.51, q50=0.58
+  - [Isolation Forest][S3 | DSPOT] F1=0.2180 | Composite F-score=0.8269 | AUPRC=0.2622 | Threshold=0.6762 | Anomaly contamination=0.00% | Update ratio=0.00%
+    [DIST] Normal q90=0.58, q99=0.65 | Anom q10=0.51, q50=0.58
+  - [Isolation Forest][S3 | R-DSPOT] F1=0.2062 | Composite F-score=0.8531 | AUPRC=0.2622 | Threshold=0.6795 | Anomaly contamination=0.00% | Update ratio=0.00%
+Finalizing & saving results...
+Metrics saved to: C:\Users\Nathanael Valen\OneDrive\Dokumen\1_Kuliah\Semester 7\Tugas Akhir\runs\thesis\seed2024\SMD\1-3\isolation_forest\metrics.csv

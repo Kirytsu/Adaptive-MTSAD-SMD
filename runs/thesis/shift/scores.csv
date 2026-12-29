@@ -1,0 +1,85 @@
+machine,model,class,persistent_days,longest_run,direction,out_of_band_days,days,input_novel_days
+1-1,mlp,Input + score shift,10,10,up,10,18,10
+1-1,usad,Input + score shift,6,3,up,6,18,10
+1-1,pca,Input + score shift,6,3,up,6,18,10
+1-2,mlp,–,0,0,-,0,16,1
+1-2,usad,–,0,1,-,1,16,1
+1-2,pca,–,0,1,-,1,16,1
+1-3,mlp,Input shift,0,0,-,0,16,16
+1-3,usad,Input shift,0,0,-,0,16,16
+1-3,pca,Input shift,0,0,-,0,16,16
+1-4,mlp,Input shift,0,0,-,0,16,16
+1-4,usad,Input shift,0,0,-,0,16,16
+1-4,pca,Input shift,0,0,-,0,16,16
+1-5,mlp,Input shift,0,0,-,0,16,13
+1-5,usad,Input shift,0,0,-,0,16,13
+1-5,pca,Input shift,0,0,-,0,16,13
+1-6,mlp,Input + score shift,10,10,up,10,14,12
+1-6,usad,Input + score shift,12,12,up,12,14,12
+1-6,pca,Input + score shift,12,12,up,12,14,12
+1-7,mlp,–,0,0,-,0,14,5
+1-7,usad,–,0,0,-,0,14,5
+1-7,pca,–,0,0,-,0,14,5
+1-8,mlp,Input + score shift,9,9,up,10,16,16
+1-8,usad,Input shift,0,2,-,2,16,16
+1-8,pca,Input shift,0,2,-,2,16,16
+2-1,mlp,Input shift,0,0,-,0,16,13
+2-1,usad,Input shift,0,0,-,0,16,13
+2-1,pca,Input shift,0,0,-,0,16,13
+2-2,mlp,Input shift,0,0,-,0,14,10
+2-2,usad,Input shift,0,0,-,0,14,10
+2-2,pca,Input shift,0,0,-,0,14,10
+2-3,mlp,Input + score shift,6,6,up,6,16,13
+2-3,usad,Input + score shift,5,5,up,5,16,13
+2-3,pca,Input + score shift,5,5,up,5,16,13
+2-4,mlp,Input + score shift,4,4,up,4,16,10
+2-4,usad,Input shift,0,0,-,0,16,10
+2-4,pca,Input shift,0,0,-,0,16,10
+2-5,mlp,–,0,0,-,0,16,3
+2-5,usad,–,0,0,-,0,16,3
+2-5,pca,–,0,0,-,0,16,3
+2-6,mlp,Input + score shift,4,4,up,6,20,18
+2-6,usad,Input shift,0,0,-,0,20,18
+2-6,pca,Input shift,0,0,-,0,20,18
+2-7,mlp,–,0,0,-,0,16,1
+2-7,usad,–,0,0,-,0,16,1
+2-7,pca,–,0,0,-,0,16,1
+2-8,mlp,Input + score shift,4,4,up,4,16,16
+2-8,usad,Input + score shift,8,4,up,8,16,16
+2-8,pca,Input + score shift,7,4,up,7,16,16
+2-9,mlp,Input shift,0,1,-,2,20,16
+2-9,usad,Input shift,0,1,-,1,20,16
+2-9,pca,Input shift,0,1,-,1,20,16
+3-1,mlp,Input + score shift,13,13,up,13,20,16
+3-1,usad,Input + score shift,7,7,up,7,20,16
+3-1,pca,Input + score shift,12,9,up,12,20,16
+3-2,mlp,Input shift,0,0,-,0,15,15
+3-2,usad,Input shift,0,0,-,0,15,15
+3-2,pca,Input shift,0,0,-,0,15,15
+3-3,mlp,–,0,0,-,0,16,1
+3-3,usad,–,0,0,-,0,16,1
+3-3,pca,–,0,0,-,0,16,1
+3-4,mlp,Input + score shift,14,14,up,14,16,16
+3-4,usad,Input + score shift,14,14,up,14,16,16
+3-4,pca,Input + score shift,14,14,up,14,16,16
+3-5,mlp,Input + score shift,5,5,up,7,16,16
+3-5,usad,Input + score shift,7,7,up,7,16,16
+3-5,pca,Input + score shift,7,7,up,7,16,16
+3-6,mlp,Input shift,0,1,-,3,20,15
+3-6,usad,Input shift,0,0,-,0,20,15
+3-6,pca,Input shift,0,0,-,0,20,15
+3-7,mlp,Input + score shift,5,5,up,5,20,7
+3-7,usad,Input + score shift,5,5,up,5,20,7
+3-7,pca,Input + score shift,5,5,up,5,20,7
+3-8,mlp,Input + score shift,5,5,up,5,19,18
+3-8,usad,Input shift,0,0,-,0,19,18
+3-8,pca,Input shift,0,0,-,0,19,18
+3-9,mlp,Input + score shift,13,13,up,13,20,16
+3-9,usad,Input + score shift,13,13,up,13,20,16
+3-9,pca,Input + score shift,12,9,up,12,20,16
+3-10,mlp,Input + score shift,7,7,up,9,16,15
+3-10,usad,Input + score shift,6,6,up,6,16,15
+3-10,pca,Input + score shift,6,6,up,6,16,15
+3-11,mlp,Input + score shift,11,11,up,12,20,20
+3-11,usad,Input + score shift,10,10,up,10,20,20
+3-11,pca,Input + score shift,11,11,up,12,20,20
