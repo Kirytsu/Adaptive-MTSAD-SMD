@@ -26,8 +26,6 @@ __pycache__/
 /runs/thesis/seed*/run_log*.txt
 /runs/thesis/**/*.npy
 /runs/thesis/**/*.npz
-/runs/thesis/seed*/**/*.png
-/runs/thesis/ablation_noclip/**/*.png
 /runs/thesis/**/feature_importance_*.csv
 
 # Local scratch, snapshots, upstream reference clones, and one-off scripts

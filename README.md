@@ -182,12 +182,14 @@ python tools/verify_saved_runs.py
 Configuration is managed via typed dataclasses (`ExperimentConfig` in `tsad/config.py`) with presets in `tsad/configs/`
 (`thesis`, `m2n2`, `candi`). `--set path=value` overrides any field by dotted path and rejects unknown keys.
 
-> **Note on tracked run artifacts:** To keep the GitHub repository compact, `runs/thesis/` commits all per-machine
-> `metrics.csv`, `config_*.json`, `run_log_*.txt`, `shift/{index.csv,scores.csv}`, aggregated CSV tables
-> (`runs/thesis/tables/`), and final 300-DPI PNG figures (`runs/thesis/figures/`). Large binary arrays (`.npy`, `.npz`),
-> per-cell auto-plots, and the raw `data/SMD/` dataset are gitignored; `tools/thesis_tables.py` works directly from the
-> committed CSVs (skipping array-derived `Oracle F1` / `FP hours/day` if `.npy` files are absent, while their
-> precomputed outputs are already committed in `runs/thesis/tables/`).
+> **Note on tracked run artifacts:** `runs/thesis/` commits all per-machine `metrics.csv`, `config_*.json`,
+> `run_log_*.txt`, per-run and per-cell plots (`threshold_comparison.png`, `score_timeline.png`,
+> `score_timeline_adapted.png`, `plot_ranking_curves.png`, `plot_feature_importance.png`),
+> `shift/{index.csv,scores.csv}`, aggregated CSV tables (`runs/thesis/tables/`), and final 300-DPI analysis figures
+> (`runs/thesis/figures/`). Large binary arrays (`.npy`, `.npz`), `feature_importance_*.csv`, and the raw `data/SMD/`
+> dataset are gitignored; `tools/thesis_tables.py` works directly from the committed CSVs (skipping array-derived
+> `Oracle F1` / `FP hours/day` if `.npy` files are absent, while their precomputed outputs are already committed in
+> `runs/thesis/tables/`).
 
 ## Repository layout
 
